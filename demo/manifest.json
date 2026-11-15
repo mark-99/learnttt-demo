@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-11-05T15:46:48Z",
+  "generated": "2026-11-15T02:22:15Z",
   "wasm": "../learnttt.wasm",
   "_comment": "Web-play demo manifest (docs/PLAN-webui-demo-fbf243.md \u00a75). COPY (labels, order, matchups, sims, blurbs, source detail) is hand-authored and reviewed in git; the identity guards (gameType/boardWidth/boardHeight/winLength) plus bytes/rawBytes/sha256/model/source.canonical are STAMPED by scripts/build-demo-bundle.sh from web/demo/curation-pins.json + the built models. Re-running the build never clobbers copy.",
   "games": [
@@ -129,10 +129,10 @@
       "boardWidth": 13,
       "boardHeight": 13,
       "winLength": 5,
-      "model": "models/gomoku-gen2-prod2p12.sav.zst",
-      "bytes": 5297168,
-      "rawBytes": 14660475,
-      "sha256": "e547ea66f03920b3f32145fd6245f15dcc9c4a473c96d9986afb8a5d737debf3",
+      "model": "models/gomoku-gen3-prod3p12.sav.zst",
+      "bytes": 5361905,
+      "rawBytes": 14667112,
+      "sha256": "477ccaccb6dc45519780d23f9f4a9d9e927598298ab4792a80f7d4844b33a4bc",
       "defaultMatchup": {
         "p1": "human",
         "p2": "model"
@@ -141,14 +141,14 @@
       "sims": 3200,
       "simsThreaded": 6400,
       "heuristicPly": 5,
-      "blurb": "AlphaZero-lite 7x64 CNN on 13x13 freestyle Gomoku (five in a row), trained from scratch on the games of a larger 8x96 net and then online for two generations against itself and the Rapfi engine. Against Rapfi held to 256 nodes a move it scores 93% from opening positions, where the previous net scores 91%.",
+      "blurb": "AlphaZero-lite 7x64 CNN on 13x13 freestyle Gomoku (five in a row), trained from scratch on the games of a larger 8x96 net and then online for three generations, against itself and, in the first two, the Rapfi engine. Against Rapfi held to 4,096 nodes a move it scores 51% from opening positions, where the previous net scores 46%.",
       "notice": "This 13x13 net searches 6,400 positions a move. That takes about four seconds on a desktop and longer on laptops and phones. Where the browser runs the search on one thread, it searches 3,200 positions, which takes ten seconds or more.",
       "source": {
         "metric": "pinned",
-        "canonical": "saves/gomoku-gen2-prod2p12.sav",
-        "detail": "Operator pin after docs/BRIEF-gomoku-gen2-deploy.md section 9. Generation 2 online product prod2p12 (cnn7x64, EMA weights, cpuct 2.5), continued online for 150,000 steps from the Step 3 product prod12 with 1% empty-board starts, played with fpuReduction 0 as in its reads. Goal read at 3,200 sims on 800 fresh openings: 0.934 [0.922, 0.945] against Rapfi level 3 (256 nodes), and candidate minus the previous pin +0.061 [+0.046, +0.076] pooled over Rapfi levels 3 and 5. From the empty board with both nets sampling below 4 stones, candidate minus previous pin +0.070 [+0.049, +0.092] against Rapfi level 3. At argmax it answers g7 with h8 and opens g7 as Black. The previous pin saves/gomoku-step3-prod11.sav stays in saves/.",
-        "evalConfig": "sims=3200,fpu=0,openings=gen2-goal-reserve (800 x 2 colours),seed=1",
-        "bundledCycles": 299993
+        "canonical": "saves/gomoku-gen3-prod3p12.sav",
+        "detail": "Operator pin after docs/BRIEF-gomoku-gen3-deploy.md section 9. Generation 3 online product prod3p12 (cnn7x64, EMA weights, cpuct 2.5), continued online for 150,000 steps from the generation 2 product prod2p12 with no games against Rapfi, played with fpuReduction 0 as in its reads. Goal read at 3,200 sims on 800 fresh openings: 0.930 [0.919, 0.941] against Rapfi level 3 (256 nodes), and candidate minus the previous pin +0.028 [+0.015, +0.042] pooled over Rapfi levels 3 and 5. From the empty board with both nets sampling below 4 stones, candidate minus previous pin +0.009 [-0.009, +0.027] against Rapfi level 3. At argmax it answers g7 with i7 and opens g7 as Black. The previous pin saves/gomoku-gen2-prod2p12.sav stays in saves/.",
+        "evalConfig": "sims=3200,fpu=0,openings=gen3-goal-reserve (800 x 2 colours),seed=1",
+        "bundledCycles": 449985
       },
       "fpuReduction": 0
     }

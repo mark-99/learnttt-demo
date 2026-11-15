@@ -104,17 +104,17 @@
         "height": 13,
         "winLength": 5
       },
-      "metric": "pinned (operator decision, docs/BRIEF-gomoku-gen2-deploy.md section 9)",
+      "metric": "pinned (operator decision, docs/BRIEF-gomoku-gen3-deploy.md section 9)",
       "csv": null,
-      "pin": "saves/gomoku-gen2-prod2p12.sav",
-      "strategy": "ALPHAZERO_CNN cnn7x64 (generation 2 online product prod2p12, EMA weights, cpuct 2.5, fpu reduction 0)",
+      "pin": "saves/gomoku-gen3-prod3p12.sav",
+      "strategy": "ALPHAZERO_CNN cnn7x64 (generation 3 online product prod3p12, EMA weights, cpuct 2.5, fpu reduction 0)",
       "evalSims": 3200,
       "gatePly": null,
       "strip": true,
       "approxRawMB_full": 251.0,
       "approxRawMB_stripped": 14.7,
-      "approxZstMB": 5.3,
-      "note": "13x13 win-5 (freestyle) cnn7x64 product prod2p12 of Gomoku generation 2 (docs/BRIEF-gomoku-gen2-online.md), continued online for a further 150,000 steps from the Step 3 product prod12 with self-play, teacher-corpus rows and 15% games against Rapfi level 3, with 1% of its training games started from the empty board. EMA weights, cpuct 2.5, played with first-play urgency r = 0 (fpuReduction 0). Generation 2 read (section 10): net alone at 800 sims, the two generation 2 products minus the two Step 3 products +0.097 [+0.090, +0.104] against Rapfi levels 3 to 5. Deploy brief (docs/BRIEF-gomoku-gen2-deploy.md section 9): at 3,200 sims on 800 fresh openings, 0.934 [0.922, 0.945] against Rapfi level 3 (256 nodes), and candidate minus the previous pin +0.061 [+0.046, +0.076] pooled over Rapfi levels 3 and 5 (+0.028 at level 3, +0.094 at level 5; non-inferiority PASS at 0.025); from the empty board, with both nets sampling below 4 stones, +0.070 [+0.049, +0.092] (non-inferiority PASS at 0.05); at argmax it answers g7 with h8 and opens g7 as Black. The save header reads cycles 299993, its game count. The strip drops the replay buffer, cnn_adam_state and the champion pool (251.0MB -> 14.7MB raw / 5.3MB zst). heuristicPly stays 5. Replaced the pin saves/gomoku-step3-prod11.sav, which stays in saves/.",
+      "approxZstMB": 5.4,
+      "note": "13x13 win-5 (freestyle) cnn7x64 product prod3p12 of Gomoku generation 3 (docs/BRIEF-gomoku-gen3-online.md), continued online for a further 150,000 steps from the generation 2 product prod2p12 with self-play and teacher-corpus rows and no games against Rapfi. EMA weights, cpuct 2.5, played with first-play urgency r = 0 (fpuReduction 0). Generation 3 read (section 10): net alone at 800 sims, the two generation 3 products minus the two generation 2 products +0.033 [+0.027, +0.039] against Rapfi levels 4 to 6. Deploy brief (docs/BRIEF-gomoku-gen3-deploy.md section 9): at 3,200 sims on 800 fresh openings, 0.930 [0.919, 0.941] against Rapfi level 3 (256 nodes), and candidate minus the previous pin +0.028 [+0.015, +0.042] pooled over Rapfi levels 3 and 5 (+0.007 at level 3, +0.050 at level 5; non-inferiority PASS at 0.025); from the empty board, with both nets sampling below 4 stones, +0.009 [-0.009, +0.027] (non-inferiority PASS at 0.05); at argmax it answers g7 with i7 and opens g7 as Black. The save header reads cycles 449985, its game count. The strip drops the replay buffer, cnn_adam_state and the champion pool (251.0MB -> 14.7MB raw / 5.4MB zst). heuristicPly stays 5. Replaced the pin saves/gomoku-gen2-prod2p12.sav, which stays in saves/.",
       "fpuReduction": 0
     }
   }
