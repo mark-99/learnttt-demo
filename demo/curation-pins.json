@@ -84,18 +84,18 @@
         "height": 11,
         "winLength": 0
       },
-      "metric": "bvh",
-      "csv": "saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48-sweep.csv",
-      "pin": "saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48.sav",
-      "strategy": "ALPHAZERO_CNN cnn5x48",
-      "bvhPct": 99.5,
+      "metric": "pinned (operator decision, docs/BRIEF-hex-deploy3.md section 10)",
+      "pin": "saves/hex-step3-G12.sav",
+      "strategy": "ALPHAZERO_CNN cnn7x64 (Hex Step 3 online product G12, EMA weights, cpuct 2.5, fpu reduction 0)",
       "evalSims": 3200,
       "gatePly": null,
       "strip": true,
-      "approxRawMB_full": 280.1,
-      "approxRawMB_stripped": 5.29,
-      "approxZstMB": 1.93,
-      "note": "Tournament-standard 11x11. Only board with a strong (99.5% BvH) net that is size-viable AFTER stripping (280MB->36MB raw / 11.4MB zst with the buffer+Adam strip; ->5.3MB raw / 1.9MB zst since the champion-pool strip of 2026-09-06, same played net: the EMA). Size-viable non-cnn 11x11 nets are unusable (1.5% BvH). 9x9 cnn is stronger-board but the nets are 180-370MB (bigger even stripped). REQUIRES the strip pipeline step."
+      "approxRawMB_full": 170.5,
+      "approxRawMB_stripped": 13.84,
+      "approxZstMB": 5.03,
+      "note": "11x11 Hex cnn7x64 product G12 of Hex Step 3 (docs/BRIEF-hex-step3-online.md), the second online generation: the Step 2 product A12 continued online for a further 150,000 steps with self-play, teacher-corpus rows and 15% games against MoHex level 128. EMA weights, cpuct 2.5, played with first-play urgency r = 0 (fpuReduction 0). Step 3 read (section 12): net alone at 800 sims, G11 and G12 minus A11 and A12 +0.196 [+0.186, +0.206] against MoHex levels 4,096 and 16,384. Deploy brief 3 (docs/BRIEF-hex-deploy3.md section 10): at 3,200 sims on 800 fresh protected openings as both colours, 0.972 [0.964, 0.979] against MoHex level 16 and 0.952 [0.941, 0.962] against MoHex level 1,024, and candidate minus the previous pin +0.756 [+0.740, +0.771] pooled over the two levels; from the empty board against MoHex 16, with both nets sampling below 4 stones, +0.580 [+0.563, +0.597] (non-inferiority PASS at 0.05 pooled and as each colour), scoring 0.998 as the first player and 0.958 as the second. Replaced the pin saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48.sav, which stays in saves/.",
+      "fpuReduction": 0,
+      "csv": null
     },
     "gomoku": {
       "label": "Gomoku",

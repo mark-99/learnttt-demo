@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-11-15T02:22:15Z",
+  "generated": "2026-12-06T06:53:08Z",
   "wasm": "../learnttt.wasm",
   "_comment": "Web-play demo manifest (docs/PLAN-webui-demo-fbf243.md \u00a75). COPY (labels, order, matchups, sims, blurbs, source detail) is hand-authored and reviewed in git; the identity guards (gameType/boardWidth/boardHeight/winLength) plus bytes/rawBytes/sha256/model/source.canonical are STAMPED by scripts/build-demo-bundle.sh from web/demo/curation-pins.json + the built models. Re-running the build never clobbers copy.",
   "games": [
@@ -99,27 +99,28 @@
       "boardWidth": 11,
       "boardHeight": 11,
       "winLength": 0,
-      "model": "models/hex-alphazero-11x11-rc500k-ep100-cnn5x48.sav.zst",
-      "bytes": 1926817,
-      "rawBytes": 5286920,
-      "sha256": "75aeb5562f6cbccf4c9551d4488ccd96ca004605a0bb89a79b0d18ed27c5a472",
+      "model": "models/hex-step3-G12.sav.zst",
+      "bytes": 5032999,
+      "rawBytes": 13839559,
+      "sha256": "c8ffb7681dface9b1bda31f0ac2cd7427267a48782b1b1dedaa8b07b5601a621",
       "defaultMatchup": {
         "p1": "human",
         "p2": "model"
       },
       "neatMember": null,
-      "sims": 400,
-      "simsThreaded": 1600,
+      "sims": 3200,
+      "simsThreaded": 6400,
       "heuristicPly": 2,
-      "blurb": "cnn5x48 AlphaZero-lite on tournament-standard 11x11 Hex (99.5% vs the built-in heuristic).",
+      "blurb": "AlphaZero-lite 7x64 CNN on tournament-standard 11x11 Hex, trained from scratch on the games of a smaller net and then online for two generations against itself and the MoHex engine. From opening positions it beats MoHex held to 1,024 simulations a move in 95% of games, where the previous net wins 11%.",
       "source": {
-        "metric": "bvh",
-        "canonical": "saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48.sav",
-        "detail": "BvH champion==bvh row, 11x11, saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48-sweep.csv. ALPHAZERO_CNN. Ships REPLAY-BUFFER-STRIPPED: 280MB canonical -> ~36MB raw / ~11.4MB zst (\u00a73.1). Size-viable non-CNN 11x11 nets are unusable (1.5% BvH).",
-        "score": 99.5,
-        "evalConfig": "sims=3200",
-        "bundledCycles": 136000
-      }
+        "metric": "pinned",
+        "canonical": "saves/hex-step3-G12.sav",
+        "detail": "Operator pin after docs/BRIEF-hex-deploy3.md section 10. Hex Step 3 online product G12 (cnn7x64, EMA weights, cpuct 2.5), continued online for 150,000 steps from the Step 2 product A12, played with fpuReduction 0 as in its reads. Deploy brief 3 (docs/BRIEF-hex-deploy3.md section 10): at 3,200 sims on 800 fresh protected openings as both colours, 0.972 [0.964, 0.979] against MoHex level 16 and 0.952 [0.941, 0.962] against MoHex level 1,024, and candidate minus the previous pin +0.756 [+0.740, +0.771] pooled over the two levels; from the empty board against MoHex 16, with both nets sampling below 4 stones, +0.580 [+0.563, +0.597] (non-inferiority PASS at 0.05 pooled and as each colour), scoring 0.998 as the first player and 0.958 as the second. The previous pin saves/hex-alphazero-11x11-rc500k-ep100-cnn5x48.sav stays in saves/.",
+        "evalConfig": "sims=3200,fpu=0,openings=protected 6105-6900 and 7801-7804 (800 x 2 colours),seed=1",
+        "bundledCycles": 300189
+      },
+      "fpuReduction": 0,
+      "notice": "This 11x11 net searches 6,400 positions a move. That takes about three seconds on a desktop and longer on laptops and phones. Where the browser runs the search on one thread, it searches 3,200 positions, which takes ten seconds or more."
     },
     {
       "id": "gomoku",
