@@ -333,7 +333,7 @@ function subscribeToLoads() {
     // `mySeq !== selectSeq` guard / coordinator ordering already lets the newer selection win).
     if (selectSeq !== advancedSeq) return;
     // The hand-picked net matches no tab: clear the active-tab marker + blurb. On a FAILURE the load may
-    // have wiped the prior model (wasm_load.cpp:25) and the coordinator already disabled play — leaving a
+    // have wiped the prior model (wasm_load.cpp) and the coordinator already disabled play — leaving a
     // tab "active" would falsely claim a model that is gone, so clear it in both cases.
     // reviewer-flagged (#4 dead/no-op re-increment): this bump cancels NOTHING today — reaching here means
     // selectSeq===advancedSeq, and no in-flight selectGame can hold mySeq===advancedSeq (advancedSeq came

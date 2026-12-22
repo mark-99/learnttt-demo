@@ -175,6 +175,12 @@ let autoPlay = {
   score: { p1: 0, draws: 0, p2: 0 },
 };
 
+// Whether UI Player 1's config plays board side 1 in the game on the board. Only a visual batch
+// swaps the sides, in its odd games, as runHeadlessBatch does. resetBoard sets it.
+let liveP1GoesFirst = true;
+// The UI slot whose config plays `side` in the game on the board.
+function liveSlot(side) { return slotForSide(side, liveP1GoesFirst); }
+
 // Graph state
 let graphNodes = [];
 let graphConnections = [];
@@ -198,7 +204,7 @@ let maxEloRank = 1;
 // Training mode string from loaded save
 let trainingMode = "";
 // Whether the loaded save is an ALPHAZERO_CNN net (read once at load via the direct wasm_is_cnn export,
-// wasm_load.cpp:947). A CNN save's trainingMode is "ALPHAZERO_CNN", which the old string test missed —
+// wasm_load.cpp). A CNN save's trainingMode is "ALPHAZERO_CNN", which the old string test missed —
 // so it read as NEAT and the UI wrongly exposed the NEAT model-selector / Elo controls. Classify CNN as
 // fixed-topology GLOBALLY (§2), by this cached bool rather than string-matching trainingMode.
 let isCnnModel = false;
@@ -348,10 +354,9 @@ let GAME_CONFIG = buildGameConfig();
 
 // --- Player helpers ---
 function isHuman(p) { return playerConfig[p]?.type === "human"; }
+function isHumanSide(side) { return isHuman(liveSlot(side)); }
 function isModel(p) { return playerConfig[p]?.type === "model"; }
-function isHeuristic(p) { return playerConfig[p]?.type === "heuristic"; }
 function isComputerVsComputer() { return !isHuman(1) && !isHuman(2); }
-function hasHumanPlayer() { return isHuman(1) || isHuman(2); }
 function getHumanPlayer() { return isHuman(1) ? 1 : isHuman(2) ? 2 : null; }
 function soleHuman() {
   // Returns the human player number if exactly one human, else null
@@ -374,10 +379,9 @@ function sideColorName(side) {
 }
 
 function playerName(p) {
-  const solo = soleHuman();
-  if (isHuman(p) && solo === p) return "You";
+  if (isHumanSide(p) && soleHuman() !== null) return "You";
   if (getGameConfig()?.sideLabels?.[p]) return sideColorName(p);
-  const cfg = playerConfig[p];
+  const cfg = playerConfig[liveSlot(p)];
   if (cfg.type === "model") {
     return cfg.eloRank > 1 ? `Model #${cfg.eloRank}` : "Model";
   }
@@ -498,7 +502,7 @@ function turnMessage(p) {
 
 function scheduleNextMove() {
   if (gameOver) return;
-  if (isHuman(turn)) {
+  if (isHumanSide(turn)) {
     setStatus(turnMessage(turn));
     updateHexPreviewState();
     return;
@@ -655,7 +659,7 @@ function finishThinking(player) {
   clearStatusBusy();
   if (gameOver || errorLine.textContent) return;
   const msg = `${playerName(player)} moved (${formatThinkTime(elapsed)})`;
-  if (isOthello() || isHuman(turn)) {
+  if (isOthello() || isHumanSide(turn)) {
     // Don't overwrite Othello pass notices or "Your turn" — record the timing in the history trail.
     pushStatusHistory(msg);
   } else {
@@ -685,7 +689,7 @@ async function runMoveWithThinking(player, gen) {
   // during that wait it bumps moveGeneration, which the guard below catches BEFORE makeMoveForPlayer,
   // so this captured flag can't desync from the move that actually runs, and the finally releases
   // exactly what was acquired even if the model worker is disabled mid-search.
-  const lockControls = playerConfig[player]?.type === "model" && (usingThreadedEngine || canUseModelWorker());
+  const lockControls = playerConfig[liveSlot(player)]?.type === "model" && (usingThreadedEngine || canUseModelWorker());
   if (lockControls) setSearchInFlight(true);
   try {
     await new Promise((r) => onFrameOrTimer(r));
@@ -717,7 +721,7 @@ function formatMoveReference(row, col) {
 
 function updateHexPreviewState() {
   if (!boardEl) return;
-  if (!isHex() || !loaded || gameOver || !isHuman(turn)) {
+  if (!isHex() || !loaded || gameOver || !isHumanSide(turn)) {
     boardEl.dataset.hexPreview = "0";
     return;
   }
@@ -954,7 +958,7 @@ function updatePlayerHeader(player) {
   const header = panel.querySelector(".player-header");
   if (!header) return;
   const sideLabels = getGameConfig()?.sideLabels;
-  const label = sideLabels?.[player] || `Player ${player}`;
+  const label = sideLabels?.[liveSlot(player)] || `Player ${player}`; // the swap maps slots to sides too
   header.textContent = `Player ${player} — ${label}`;
 }
 
@@ -1860,6 +1864,9 @@ function highlightCells(indices) {
 // --- Board reset ---
 function resetBoard() {
   moveGeneration++; // cancel any pending scheduled moves
+  liveP1GoesFirst = !(autoPlay.batchMode && autoPlay.batchVisual && autoPlay.batchPlayed % 2 === 1);
+  updatePlayerHeader(1);
+  updatePlayerHeader(2);
   resetThinking();
   clearStatusHistory();
   board = new Array(width * height).fill(0);
@@ -1893,17 +1900,6 @@ function resetBoard() {
   updateBoardUI();
   updateOthelloScore();
   resumeGameAfterChange();
-}
-
-// --- Win detection ---
-function countDir(lastRow, lastCol, dr, dc, piece) {
-  let count = 0;
-  let r = lastRow + dr, c = lastCol + dc;
-  while (r >= 0 && r < height && c >= 0 && c < width) {
-    if (board[r * width + c] !== piece) break;
-    count++; r += dr; c += dc;
-  }
-  return count;
 }
 
 function findWinningLine(lastRow, lastCol, piece) {
@@ -1959,9 +1955,8 @@ function onGameOver() {
       const last = moveHistory.length ? moveHistory[moveHistory.length - 1] : null;
       if (last && !last.pass && winningCells.length > 0) winner = last.piece;
     }
-    // Visual batch: P1 is always side 1, no side alternation
-    tallyResult({ winner }, true);
-    recordBatchGame({ moves: moveHistory.slice(), finalBoard: board.slice(), winner }, true);
+    tallyResult({ winner }, liveP1GoesFirst);
+    recordBatchGame({ moves: moveHistory.slice(), finalBoard: board.slice(), winner }, liveP1GoesFirst);
     autoPlay.batchPlayed++;
     updateBatchDisplay();
     // Live per-game growth while small; throttle once large to avoid O(games²)
@@ -2063,7 +2058,7 @@ function findDropRow(col) {
 }
 
 function handleBoardClick(event) {
-  if (!loaded || gameOver || !isHuman(turn)) return;
+  if (!loaded || gameOver || !isHumanSide(turn)) return;
   if (autoPlay.batchMode) return;
   // Interacting with the live board exits batch view; render so the panel matches
   // state (otherwise copy/download could differ from what's shown).
@@ -2105,11 +2100,12 @@ function handleBoardClick(event) {
 // playHeadlessGame). Stale results are rejected via moveGeneration and searchCancelEpoch.
 async function makeMoveForPlayer(player) {
   if (!loaded || gameOver) return;
-  const cfg = playerConfig[player];
+  const slot = liveSlot(player);
+  const cfg = playerConfig[slot];
   if (!cfg || cfg.type === "human") return;
 
   if (cfg.type === "model") {
-    applyModelConfig(cfg, player);
+    applyModelConfig(cfg, slot);
   }
 
   copyBoardToWasm();
@@ -2259,13 +2255,14 @@ function undoSingleMove() {
     updateCell(last.idx);
   }
   // Decrement heuristic opening-temperature move counter for this player
-  const cfg = playerConfig[last.piece];
+  const slot = liveSlot(last.piece);
+  const cfg = playerConfig[slot];
   if (cfg?.type === "heuristic" && (!isOthello() || !last.pass) &&
       Module && typeof Module._wasm_decrement_heuristic_move_count === "function")
     Module._wasm_decrement_heuristic_move_count(last.piece);
   // Pop activation snapshot if this was a model player's move
-  if (isModel(last.piece)) {
-    const arr = graphActivationSnapshots[last.piece];
+  if (isModel(slot)) {
+    const arr = graphActivationSnapshots[slot];
     if (arr?.length) {
       arr.pop();
       updateGraphStatsForMode();
@@ -2289,12 +2286,12 @@ function undoLastTurn() {
   if (soleHuman() !== null) {
     // Human-vs-AI: undo AI move + human move pair
     const last = moveHistory[moveHistory.length - 1];
-    if (last && !isHuman(last.piece)) {
+    if (last && !isHumanSide(last.piece)) {
       undoSingleMove();
       // Also undo trailing passes
       while (moveHistory.length && moveHistory[moveHistory.length - 1].pass) undoSingleMove();
       // Now undo the human move
-      if (moveHistory.length && isHuman(moveHistory[moveHistory.length - 1].piece)) {
+      if (moveHistory.length && isHumanSide(moveHistory[moveHistory.length - 1].piece)) {
         undoSingleMove();
       }
     } else {
@@ -2328,30 +2325,31 @@ function undoLastTurn() {
 
 function captureAiActivationSnapshot(row, col, sims, player) {
   if (!loaded || !Module) return;
-  if (!isModel(player)) return;
+  const slot = liveSlot(player);
+  if (!isModel(slot)) return;
   if (!graphNodes.length) return;
   if (typeof Module._wasm_evaluate_board !== "function") return;
   if (typeof Module._wasm_copy_node_activations !== "function") return;
 
   // Ensure WASM has the correct network active for this player
-  applyModelConfig(playerConfig[player], player);
+  applyModelConfig(playerConfig[slot], slot);
 
   const evalValue = Module._wasm_evaluate_board(boardPtr, player);
   const activations = copyNodeActivationsFromWasm(graphNodes.length);
   if (!activations || activations.length !== graphNodes.length) return;
 
-  const arr = graphActivationSnapshots[player] || [];
+  const arr = graphActivationSnapshots[slot] || [];
   const snapshot = {
     moveNumber: arr.length + 1,
     moveRef: formatMoveReference(row, col),
     sims,
     eval: evalValue,
     activations,
-    player,
+    player: slot,
   };
   arr.push(snapshot);
-  graphActivationSnapshots[player] = arr;
-  lastModelMovePlayer = player;
+  graphActivationSnapshots[slot] = arr;
+  lastModelMovePlayer = slot;
 
   updateGraphStatsForMode();
   if (graphMode === "activation") scheduleGraphRender();
@@ -2741,6 +2739,10 @@ function startAutoPlay() {
 
   // If resuming a paused visual batch and the current game ended, start next game
   if (autoPlay.batchMode && autoPlay.batchVisual && gameOver) {
+    if (!batchShowGames?.checked) {
+      switchToHeadlessBatch();
+      return;
+    }
     autoPlay.running = true;
     updateAutoplayButtons();
     // Trigger the next game — same logic as onGameOver's "start next" path
@@ -2775,7 +2777,7 @@ async function cancelBatch() {
   // append in buildTranscriptDoc is gated on those flags).
   if (autoPlay.batchMode && autoPlay.batchVisual && !gameOver && moveHistory.length &&
       batchTranscripts.length < kMaxBatchTranscriptGames) {
-    batchTranscripts.push({ moves: moveHistory.slice(), finalBoard: board.slice(), winner: 0, p1GoesFirst: true, inProgress: true });
+    batchTranscripts.push({ moves: moveHistory.slice(), finalBoard: board.slice(), winner: 0, p1GoesFirst: liveP1GoesFirst, inProgress: true });
   }
   // Setting batchMode=false causes the headless loop to break on next iteration
   autoPlay.batchMode = false;
@@ -3343,7 +3345,7 @@ function liveGameRecord() {
     moves: moveHistory.slice(),
     finalBoard: board.slice(),
     winner,
-    p1GoesFirst: true, // live interactive game: P1 config is always board side 1
+    p1GoesFirst: liveP1GoesFirst,
     winLine,
     inProgress: !gameOver,
   };
@@ -3356,7 +3358,7 @@ function buildTranscriptDoc() {
     records = batchTranscripts.slice();
     // Append the in-progress visual-batch game so the panel stays live mid-game.
     if (autoPlay.batchMode && autoPlay.batchVisual && !gameOver && moveHistory.length) {
-      records.push({ moves: moveHistory.slice(), finalBoard: board.slice(), winner: 0, p1GoesFirst: true, inProgress: true });
+      records.push({ moves: moveHistory.slice(), finalBoard: board.slice(), winner: 0, p1GoesFirst: liveP1GoesFirst, inProgress: true });
     }
     if (records.length === 0) return transcriptHeader() + "\n\n(Batch starting…)";
   } else {
@@ -4444,15 +4446,18 @@ async function cancelAndQuiesceSearch() {
 // A dedicated Web Worker that runs one search job at a time, shared by the heuristic worker and the
 // model worker below. request(messages, fallback) ends any running job (resolving it with `cancelled`),
 // posts the messages built for the new job id, and resolves with mapReply(reply). cancel() ends the
-// running job the same way. If the worker can't start or reports an error, the channel logs a warning
-// and runs every later job through `fallback` on the main thread for the rest of the page's life, and
-// finishes the running job (if any) on it. A fallback that throws rejects the job, so the caller's own
+// running job the same way. If the worker can't start or reports an error, the channel logs a warning,
+// finishes the running job (if any) through `fallback` on the main thread and starts a fresh worker for
+// the next job. After kMaxWorkerFailures failures with no reply between them, it runs every later job
+// through `fallback` for the rest of the page's life. A fallback that throws rejects the job, so the caller's own
 // error handling runs. onNewWorker runs for each new worker, before its first message.
 // reviewer-flagged (worker killed by the browser with no error event leaves the job pending), NOT
 // taken: no browser we test does that, and the next New Game, Undo or save load cancels the job.
+const kMaxWorkerFailures = 2;
 function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, onDisable }) {
   let worker = null;
   let disabled = false;
+  let failures = 0; // since the last reply
   let job = null; // { id, resolve, reject, fallback } for the job the worker is running
   let seq = 0;
 
@@ -4463,13 +4468,14 @@ function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, on
   const settleOnMainThread = (j) => {
     try { j.resolve(j.fallback()); } catch (err) { j.reject(err); }
   };
-  const disable = (reason) => {
-    console.warn(`[${tag}] worker unavailable; ${tag} moves run on the main thread:`, reason);
-    disabled = true;
+  const fail = (reason) => {
+    disabled = ++failures >= kMaxWorkerFailures;
+    console.warn(disabled ? `[${tag}] worker unavailable; ${tag} moves run on the main thread:`
+                          : `[${tag}] worker failed; this move runs on the main thread:`, reason);
     const j = job;
     job = null;
     stop();
-    onDisable?.();
+    if (disabled) onDisable?.();
     if (j) settleOnMainThread(j);
   };
   const ensure = () => {
@@ -4479,18 +4485,19 @@ function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, on
       w.onmessage = (e) => {
         const j = job;
         if (!j || e.data.id !== j.id) return;
-        if (e.data.error) { disable(e.data.error); return; }
+        if (e.data.error) { fail(e.data.error); return; }
+        failures = 0;
         job = null;
         j.resolve(mapReply(e.data));
       };
       w.onerror = (e) => {
         e.preventDefault();
-        disable(e.message || "worker error");
+        fail(e.message || "worker error");
       };
       worker = w;
       onNewWorker?.();
     } catch (err) {
-      disable(err);
+      fail(err);
     }
     return worker;
   };
