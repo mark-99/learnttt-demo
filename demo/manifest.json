@@ -50,14 +50,15 @@
         "p2": "model"
       },
       "neatMember": null,
-      "sims": 800,
+      "sims": 6400,
+      "simsThreaded": 12800,
       "heuristicPly": 6,
-      "blurb": "AlphaZero-lite Connect 4 CNN, trained by self-play only. Against a perfect solver that plays a random move one time in ten, it scores 97% moving first and 63% moving second.",
+      "blurb": "AlphaZero-lite Connect 4 CNN, trained by self-play only. At full strength it won all 1,000 test games when it moved first against a perfect solver. Connect 4 is a first-player win, so nobody can beat a perfect opponent when moving second.",
       "source": {
         "metric": "pinned",
         "canonical": "saves/c4cnn2-6x64-seed12-g275000.sav",
-        "detail": "Pre-registered pick 2026-10-05 (docs/BRIEF-connect4-noisy-solver.md sections 5.2 and 6.1): 6x64 CNN, seed 12 at 275,000 self-play games. Against the Pons solver with 10% random moves at 800 sims (seeds 2001-2700, both colours): score 0.973 first, 0.633 second, +0.051 [+0.031, +0.071] over the previous pin seed11-g275000. Net first against the perfect solver: 41 W / 6 D / 3 L.",
-        "evalConfig": "sims=800",
+        "detail": "Pre-registered pick 2026-10-05 (docs/BRIEF-connect4-noisy-solver.md sections 5.2 and 6.1): 6x64 CNN, seed 12 at 275,000 self-play games. Against the Pons solver with 10% random moves at 800 sims (seeds 2001-2700, both colours): score 0.973 first, 0.633 second, +0.051 [+0.031, +0.071] over the previous pin seed11-g275000. Net first against the perfect solver: 41 W / 6 D / 3 L. Search budget raised 2026-12-23 (docs/BRIEF-connect4-search-budget.md section 6): at 12,800 sims it won 1,000 of 1,000 net-first games against the perfect solver, against 899 at 800 sims.",
+        "evalConfig": "sims=12800",
         "bundledCycles": 275000
       }
     },
@@ -78,7 +79,7 @@
         "p2": "model"
       },
       "neatMember": null,
-      "sims": 800,
+      "sims": 6400,
       "simsThreaded": 12800,
       "heuristicPly": 10,
       "blurb": "7x64 AlphaZero-lite Othello net: the ship-certified champion plus a second online generation (0.68 score vs Edax L10 at 12,800 sims; deployed by judgment on an inconclusive certification).",
@@ -120,7 +121,7 @@
         "bundledCycles": 300189
       },
       "fpuReduction": 0,
-      "notice": "This 11x11 net searches 6,400 positions a move. That takes about three seconds on a desktop and longer on laptops and phones. Where the browser runs the search on one thread, it searches 3,200 positions, which takes ten seconds or more."
+      "notice": "At full strength this 11x11 net searches 6,400 positions a move. That takes about three seconds on a desktop and longer on laptops and phones."
     },
     {
       "id": "gomoku",
@@ -143,7 +144,7 @@
       "simsThreaded": 6400,
       "heuristicPly": 5,
       "blurb": "AlphaZero-lite 7x64 CNN on 13x13 freestyle Gomoku (five in a row), trained from scratch on the games of a larger 8x96 net and then online for three generations, against itself and, in the first two, the Rapfi engine. Against Rapfi held to 4,096 nodes a move it scores 51% from opening positions, where the previous net scores 46%.",
-      "notice": "This 13x13 net searches 6,400 positions a move. That takes about four seconds on a desktop and longer on laptops and phones. Where the browser runs the search on one thread, it searches 3,200 positions, which takes ten seconds or more.",
+      "notice": "At full strength this 13x13 net searches 6,400 positions a move. That takes about four seconds on a desktop and longer on laptops and phones.",
       "source": {
         "metric": "pinned",
         "canonical": "saves/gomoku-gen3-prod3p12.sav",

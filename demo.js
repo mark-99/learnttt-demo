@@ -13,7 +13,7 @@
 //
 // It couples to app.js only via window.__demo (loadModel / verifyModel / applyMatchup / onLoadResult /
 // getModelMeta / ready) — the tiny locked seam.
-import { simCount, validateManifest, modelBasename } from "./demo-core.js";
+import { simCount, reducedStrengthText, validateManifest, modelBasename } from "./demo-core.js";
 
 const params = new URLSearchParams(window.location.search);
 const DEMO = params.get("demo") === "1";
@@ -52,6 +52,7 @@ window.__demoState = state;
 let tabsEl = null;
 let blurbEl = null;
 let noticeEl = null;
+let reducedEl = null;
 let games = [];
 let api = null;
 
@@ -114,6 +115,12 @@ function buildTabStrip() {
   noticeEl.className = "demo-notice";
   noticeEl.hidden = true;
   header.appendChild(noticeEl);
+
+  // The warning that this page plays the highlighted game below full strength (setNotice).
+  reducedEl = document.createElement("p");
+  reducedEl.className = "demo-reduced";
+  reducedEl.hidden = true;
+  header.appendChild(reducedEl);
 }
 
 // Wrap the dev-only file pickers (Save file, Show-checkpoints, Sweep CSV — the whole .controls-files
@@ -368,14 +375,15 @@ function markActiveTab(gameId) {
   }
 }
 
-// Show the highlighted game's manifest `notice`, or hide the line when the game has none (or no tab is
-// highlighted). Called from markActiveTab, so the notice can never describe a game other than the tab's.
+// Show the highlighted game's manifest `notice` and its reduced-strength warning. Each line is hidden
+// when the game has none (or no tab is highlighted). Called from markActiveTab, so neither line can
+// describe a game other than the tab's.
 function setNotice(gameId) {
   if (!noticeEl) return;
   const g = gameId ? games.find((x) => x.id === gameId) : null;
-  const text = (g && g.notice) || "";
-  noticeEl.textContent = text;
-  noticeEl.hidden = text === "";
+  const show = (el, text) => { el.textContent = text; el.hidden = text === ""; };
+  show(noticeEl, (g && g.notice) || "");
+  show(reducedEl, g ? reducedStrengthText(g, deriveMultiCore()) : "");
 }
 
 // Re-derive which tab reflects the net the ENGINE actually holds right now, via the getModelMeta seam,

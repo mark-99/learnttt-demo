@@ -8,12 +8,22 @@
 // the companion speedup plan's cross-origin-isolation signal, web/demo.js `deriveMultiCore`), so this
 // helper stays pure and testable with multiCore true/false. A game opts into the threaded sim budget
 // PURELY by the manifest declaring a numeric `simsThreaded`; the manifest omits it for models the
-// threaded build does not accelerate (today TTT's NEAT net and the C4 AZ net), which then fall back to
-// `sims`. Today's single, non-pthread build resolves multiCore to false everywhere, so `sims` is always
-// chosen — the seam is inert but ready.
+// threaded build does not accelerate (TTT's NEAT net) or that gain nothing from more sims, which then
+// use `sims` everywhere.
 export function simCount(game, multiCore) {
   if (game && multiCore === true && Number.isFinite(game.simsThreaded)) return game.simsThreaded;
   return game ? game.sims : undefined;
+}
+
+// The warning for a page that searches less than the game's full budget because its engine runs on one
+// core, or "" when the page plays at full strength. `simCount` picks the budgets it compares.
+export function reducedStrengthText(game, multiCore) {
+  const sims = simCount(game, multiCore), full = simCount(game, true);
+  if (!(sims < full)) return "";
+  const count = (n) => n.toLocaleString("en-GB");
+  return `Reduced strength: this page is running on one processor core, so the net searches ${count(sims)} positions a move`
+       + ` instead of ${count(full)}. It plays below its best and its moves take longer.`
+       + " If this is a private window, a normal one may run the full search.";
 }
 
 // Last path segment of a manifest `model` path ("models/ttt.sav.zst" -> "ttt.sav.zst"). Used as the
