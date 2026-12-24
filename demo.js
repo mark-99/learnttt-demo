@@ -110,7 +110,8 @@ function buildTabStrip() {
     btn.className = "demo-tab";
     btn.dataset.gameId = g.id;
     btn.innerHTML = `<svg viewBox="0 0 27 16" aria-hidden="true">${kTabIcons[g.gameType] ?? ""}</svg>`;
-    btn.append(g.label);
+    // A text node, because a script that a browser adds to the page can wrap append() and fail on a string.
+    btn.append(document.createTextNode(g.label));
     btn.setAttribute("aria-current", "false");
     btn.addEventListener("click", () => selectGame(g));
     tabsEl.appendChild(btn);
