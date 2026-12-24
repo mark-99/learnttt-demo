@@ -88,6 +88,9 @@ const statusLine = document.getElementById("status");
 const scoreLine = document.getElementById("score");
 const errorLine = document.getElementById("error");
 const boardEl = document.getElementById("board");
+const boardStageEl = document.getElementById("boardStage");
+const board3dEl = document.getElementById("board3d");
+const viewSwitchEl = document.getElementById("viewSwitch");
 const graphCanvas = document.getElementById("graphCanvas");
 const graphStats = document.getElementById("graphStats");
 const graphModeSelect = document.getElementById("graphMode");
@@ -500,18 +503,20 @@ function turnMessage(p) {
   return name === "You" ? "Your turn" : `${name}'s turn`;
 }
 
+// Othello's turn line comes from resolveOthelloTurn, which adds any pass notice, so this leaves it alone.
 function scheduleNextMove() {
+  syncTurnState();
   if (gameOver) return;
   if (isHumanSide(turn)) {
-    setStatus(turnMessage(turn));
-    updateHexPreviewState();
+    if (!isOthello()) setStatus(turnMessage(turn));
     return;
   }
   if (isComputerVsComputer()) {
     if (autoPlay.running) {
       scheduleAutoMove();
+    } else if (!isOthello()) {
+      setStatus(turnMessage(turn));  // paused: the user must click Play or Step
     }
-    // If not running (paused), do nothing — user must click Play or Step
   } else {
     const gen = moveGeneration;
     const p = turn;
@@ -659,12 +664,9 @@ function finishThinking(player) {
   clearStatusBusy();
   if (gameOver || errorLine.textContent) return;
   const msg = `${playerName(player)} moved (${formatThinkTime(elapsed)})`;
-  if (isOthello() || isHumanSide(turn)) {
-    // Don't overwrite Othello pass notices or "Your turn" — record the timing in the history trail.
-    pushStatusHistory(msg);
-  } else {
-    setStatus(msg);
-  }
+  // The timing goes in the history trail, and the line above the board keeps naming the side to move.
+  pushStatusHistory(msg);
+  if (!isOthello()) setStatus(turnMessage(turn));
 }
 
 function resetThinking() {
@@ -719,13 +721,45 @@ function formatMoveReference(row, col) {
   return `r ${row + 1}, c ${col + 1}`;
 }
 
-function updateHexPreviewState() {
-  if (!boardEl) return;
-  if (!isHex() || !loaded || gameOver || !isHumanSide(turn)) {
-    boardEl.dataset.hexPreview = "0";
-    return;
-  }
-  boardEl.dataset.hexPreview = String(turn);
+// Mirror the turn onto the DOM for style.css and board3d.js. #board[data-preview] is the side a human may
+// place now ("0" when the board takes no input), and #status[data-side] is the side to move or, once the
+// game is over, the winner ("0" for a draw or no game).
+function syncTurnState() {
+  const takesInput = loaded && !gameOver && !autoPlay.batchMode && isHumanSide(turn);
+  boardEl.dataset.preview = takesInput ? String(turn) : "0";
+  statusLine.dataset.side = String(!loaded ? 0 : gameOver ? winnerSide() : turn);
+  statusLine.classList.toggle("status-over", loaded && gameOver);
+  updateLandingCell();
+}
+
+// Mark the latest placement (skipping passes) and, when it is new, the pieces to animate. An undo moves
+// the marker back without replaying an animation.
+let markedHistoryLength = 0;
+function syncLastMove() {
+  const last = moveHistory.findLast((m) => !m.pass);
+  const isNewMove = moveHistory.length > markedHistoryLength && moveHistory.at(-1) === last;
+  markedHistoryLength = moveHistory.length;
+  const flipped = new Set(isNewMove ? last?.flips : []);
+  cells.forEach((cell, idx) => {
+    const isLast = idx === last?.idx;
+    cell.classList.toggle("last", isLast);
+    cell.classList.toggle("placed", isLast && isNewMove);
+    cell.classList.toggle("flipped", flipped.has(idx));
+  });
+}
+
+// Connect 4: mark the cell where a disc dropped in the hovered column would land.
+let hoveredCol = -1;
+function updateLandingCell() {
+  boardEl.querySelector(".cell.landing")?.classList.remove("landing");
+  if (!isConnect4() || hoveredCol < 0 || boardEl.dataset.preview === "0") return;
+  const row = findDropRow(hoveredCol);
+  if (row >= 0) cells[row * width + hoveredCol]?.classList.add("landing");
+}
+
+function setHoveredCell(cell) {
+  hoveredCol = cell ? Number(cell.dataset.col) : -1;
+  updateLandingCell();
 }
 
 function refreshGraphUi() {
@@ -774,6 +808,7 @@ function enterNoSaveState(msg) {
   if (swapSidesBtn) swapSidesBtn.disabled = true;
   setError(msg || "Load failed.");
   setStatus("Load failed — load a valid save file.");
+  syncTurnState();
 }
 
 function failLoad(errorMsg, { clearModelUi = false } = {}) {
@@ -895,6 +930,11 @@ function updatePlayerControls(player) {
     const eloRankInput = panel.querySelector(".player-elo-rank");
     const strengthSelect = modelParams?.querySelector(".player-strength");
 
+    // A fixed-topology save holds one net, so there is nothing to select.
+    for (const el of [modelSelect, eloRankInput]) {
+      if (el) el.closest(".control").hidden = isFixedTopologySave();
+    }
+
     // Model selector: only enable for NEAT saves
     if (modelSelect) {
       modelSelect.disabled = !loaded || !Module || !isNeatSave();
@@ -957,9 +997,11 @@ function updatePlayerHeader(player) {
   if (!panel) return;
   const header = panel.querySelector(".player-header");
   if (!header) return;
-  const sideLabels = getGameConfig()?.sideLabels;
-  const label = sideLabels?.[liveSlot(player)] || `Player ${player}`; // the swap maps slots to sides too
-  header.textContent = `Player ${player} — ${label}`;
+  const side = liveSlot(player); // the swap maps slots to sides too
+  header.textContent = getGameConfig()?.sideLabels ? sideColorName(side) : `Player ${player}`;
+  header.append(Object.assign(document.createElement("small"), { textContent: side === 1 ? "first" : "second" }));
+  header.title = `Player ${player}`;
+  header.dataset.side = String(side);
 }
 
 function updatePlayInfo() {
@@ -1396,6 +1438,8 @@ function refreshModelSummary(file) {
 
 // --- Graph rendering ---
 
+const kGraphFont = "14px \"DM Sans\", sans-serif";
+
 function scheduleGraphRender() {
   if (!graphCanvas) return;
   if (graphRenderQueued) return;
@@ -1449,19 +1493,63 @@ function getWasmString(ptr) {
 
 // --- Board building ---
 
-function markHexEdgeCells() {
-  if (!isHex()) return;
-  for (let row = 0; row < height; row++) {
-    for (let col = 0; col < width; col++) {
-      const idx = row * width + col;
-      const cell = cells[idx];
-      if (!cell) continue;
-      if (row === 0) cell.classList.add("edge-top");
-      if (row === height - 1) cell.classList.add("edge-bottom");
-      if (col === 0) cell.classList.add("edge-left");
-      if (col === width - 1) cell.classList.add("edge-right");
-    }
+const kSvgNs = "http://www.w3.org/2000/svg";
+
+function svgElement(name, attributes) {
+  const el = document.createElementNS(kSvgNs, name);
+  for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, String(value));
+  return el;
+}
+
+// Hex geometry in units of one cell width, for pointy-top cells whose rows step half a cell to the left.
+const kHexCellHeight = 2 / Math.sqrt(3);
+const kHexRowStep = kHexCellHeight * 0.75;
+const kHexMargin = 1.05;  // room for the labels and the goal bands on each side
+
+function svgPoints(points) { return points.map((p) => p.join(",")).join(" "); }
+
+function hexBoardSize() {
+  return {
+    w: width + (height - 1) * 0.5 + 2 * kHexMargin,
+    h: (height - 1) * kHexRowStep + kHexCellHeight + 2 * kHexMargin,
+  };
+}
+
+function hexCellOrigin(row, col) {
+  return { x: kHexMargin + col + (height - 1 - row) * 0.5, y: kHexMargin + row * kHexRowStep };
+}
+
+// The four goal bands: thick lines along the outer cell edges, drawn under the cells so that only the
+// outer half shows. The bands meet halfway along the two edges that a red and a blue goal share.
+function buildHexGoalBands() {
+  const { w, h } = hexBoardSize();
+  const svg = svgElement("svg", { class: "hex-goals", viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" });
+  const q = kHexCellHeight / 4;
+  const at = (row, col, dx, quarter) => {
+    const { x, y } = hexCellOrigin(row, col);
+    return [x + dx, y + quarter * q];
+  };
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const lastRow = height - 1, lastCol = width - 1;
+  const topStart = mid(at(0, 0, 0, 1), at(0, 0, 0.5, 0));
+  const bottomEnd = mid(at(lastRow, lastCol, 0.5, 4), at(lastRow, lastCol, 1, 3));
+  const top = [topStart], bottom = [], left = [topStart], right = [];
+  for (let col = 0; col < width; col++) {
+    top.push(at(0, col, 0.5, 0), at(0, col, 1, 1));
+    bottom.push(at(lastRow, col, 0, 3), at(lastRow, col, 0.5, 4));
   }
+  for (let row = 0; row < height; row++) {
+    left.push(at(row, 0, 0, 1), at(row, 0, 0, 3));
+    right.push(at(row, lastCol, 1, 1), at(row, lastCol, 1, 3));
+  }
+  bottom.push(bottomEnd);
+  right.push(bottomEnd);
+  for (const [side, points] of [["p1", top], ["p1", bottom], ["p2", left], ["p2", right]])
+    svg.appendChild(svgElement("polyline", { class: `goal-${side}`, points: svgPoints(points) }));
+  // A bed under the cells, so that a band doesn't show through the gaps between the outer cells.
+  const outline = [...top, ...right, ...bottom.toReversed(), ...left.toReversed()];
+  svg.appendChild(svgElement("polygon", { points: svgPoints(outline) }));
+  return svg;
 }
 
 // The Gomoku grid as one SVG over the board's content box, with a line through each row and column
@@ -1469,184 +1557,91 @@ function markHexEdgeCells() {
 // size is fractional (some browser zoom levels), which drops whole lines. An SVG stroke at a
 // fractional position renders anti-aliased instead.
 function buildGomokuGridLines(width, height) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.classList.add("gk-grid");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("aria-hidden", "true");
-  const addLine = (x1, y1, x2, y2) => {
-    const line = document.createElementNS(ns, "line");
-    line.setAttribute("x1", String(x1));
-    line.setAttribute("y1", String(y1));
-    line.setAttribute("x2", String(x2));
-    line.setAttribute("y2", String(y2));
-    svg.appendChild(line);
-  };
+  const svg = svgElement("svg", {
+    class: "gk-grid", viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", "aria-hidden": "true",
+  });
+  const addLine = (x1, y1, x2, y2) => svg.appendChild(svgElement("line", { x1, y1, x2, y2 }));
   for (let row = 0; row < height; row++) addLine(0.5, row + 0.5, width - 0.5, row + 0.5);
   for (let col = 0; col < width; col++) addLine(col + 0.5, 0.5, col + 0.5, height - 0.5);
   return svg;
 }
 
-function buildBoardGrid() {
-  boardEl.innerHTML = "";
-  cells = new Array(board.length);
-  boardEl.classList.remove("ttt", "c4", "oth", "hex", "gomoku");
-  const cssClass = getGameConfig()?.cssClass;
-  if (cssClass) boardEl.classList.add(cssClass);
+// The marked points (hoshi) of a Gomoku board.
+function gomokuStarPoints() {
+  if (Math.min(width, height) < 9) return new Set();
+  const inset = Math.min(width, height) >= 13 ? 3 : 2;
+  const lines = (n) => [inset, Math.floor(n / 2), n - 1 - inset];
+  return new Set(lines(height).flatMap((r) => lines(width).map((c) => r * width + c)));
+}
 
-  if (isHex()) {
-    boardEl.style.gridTemplateColumns = "";
-    boardEl.style.gridTemplateRows = "";
-    boardEl.style.display = "block";
-    const cellSize = window.innerWidth <= 640 ? 28 : 36;
-    const labelPadding = window.innerWidth <= 640 ? 28 : 40;
-    const hexHeight = cellSize * 1.1547;
-    const horizontalSpacing = cellSize;
-    const verticalSpacing = hexHeight * 0.75;
-    const rowOffset = cellSize * 0.5;
-    const boardWidth = (width + (height - 1) * 0.5) * horizontalSpacing + labelPadding * 2;
-    const boardHeight = (height - 1) * verticalSpacing + hexHeight + labelPadding * 2;
-    boardEl.style.setProperty("--hex-w", `${cellSize}px`);
-    boardEl.style.setProperty("--hex-h", `${hexHeight}px`);
-    boardEl.style.position = "relative";
-    boardEl.style.width = `${boardWidth}px`;
-    boardEl.style.height = `${boardHeight}px`;
+// Everything on the Hex board is placed in percentages of the board, so it scales with the page.
+function placeOnHexBoard(el, { x, y, w, h }) {
+  const size = hexBoardSize();
+  el.style.left = `${(x / size.w) * 100}%`;
+  el.style.top = `${(y / size.h) * 100}%`;
+  if (w) el.style.width = `${(w / size.w) * 100}%`;
+  if (h) el.style.height = `${(h / size.h) * 100}%`;
+}
 
-    for (let col = 0; col < width; col++) {
-      const char = String.fromCharCode(65 + col);
-      const topLabel = document.createElement("div");
-      topLabel.className = "hex-label hex-label-top";
-      topLabel.textContent = char;
-      topLabel.style.color = "var(--hex-p1)";
-      const tx = (col + (height - 1) * 0.5) * horizontalSpacing + cellSize / 2 + labelPadding;
-      topLabel.style.left = `${tx}px`;
-      topLabel.style.top = `${labelPadding / 2}px`;
-      boardEl.appendChild(topLabel);
-
-      const bottomLabel = document.createElement("div");
-      bottomLabel.className = "hex-label hex-label-bottom";
-      bottomLabel.textContent = char;
-      bottomLabel.style.color = "var(--hex-p1)";
-      const bx = col * horizontalSpacing + cellSize / 2 + labelPadding;
-      bottomLabel.style.left = `${bx}px`;
-      bottomLabel.style.top = `${boardHeight - labelPadding / 2}px`;
-      boardEl.appendChild(bottomLabel);
-    }
-
-    for (let row = 0; row < height; row++) {
-      const labelText = String(row + 1);
-      const leftLabel = document.createElement("div");
-      leftLabel.className = "hex-label hex-label-left";
-      leftLabel.textContent = labelText;
-      leftLabel.style.color = "var(--hex-p2)";
-      const lx = (height - 1 - row) * rowOffset + labelPadding / 2;
-      const ly = row * verticalSpacing + hexHeight / 2 + labelPadding;
-      leftLabel.style.left = `${lx}px`;
-      leftLabel.style.top = `${ly}px`;
-      boardEl.appendChild(leftLabel);
-
-      const rightLabel = document.createElement("div");
-      rightLabel.className = "hex-label hex-label-right";
-      rightLabel.textContent = labelText;
-      rightLabel.style.color = "var(--hex-p2)";
-      const rx = (width + (height - 1 - row) * 0.5) * horizontalSpacing + labelPadding * 1.5;
-      rightLabel.style.left = `${rx}px`;
-      rightLabel.style.top = `${ly}px`;
-      boardEl.appendChild(rightLabel);
-    }
-
-    for (let row = 0; row < height; row++) {
-      for (let col = 0; col < width; col++) {
-        const idx = row * width + col;
-        const cell = document.createElement("div");
-        cell.className = "cell";
-        cell.dataset.idx = String(idx);
-        cell.dataset.row = String(row);
-        cell.dataset.col = String(col);
-        const x = col * horizontalSpacing + (height - 1 - row) * rowOffset + labelPadding;
-        const y = row * verticalSpacing + labelPadding;
-        cell.style.position = "absolute";
-        cell.style.left = `${x}px`;
-        cell.style.top = `${y}px`;
-        cell.style.width = `${cellSize}px`;
-        cell.style.height = `${hexHeight}px`;
-        cell.style.zIndex = String(100 + row + col);
-        const edgeTB = document.createElement("div");
-        edgeTB.className = "hex-edge hex-edge-tb";
-        cell.appendChild(edgeTB);
-        const edgeLR = document.createElement("div");
-        edgeLR.className = "hex-edge hex-edge-lr";
-        cell.appendChild(edgeLR);
-        const tile = document.createElement("div");
-        tile.className = "hex-tile";
-        cell.appendChild(tile);
-        boardEl.appendChild(cell);
-        cells[idx] = cell;
-      }
-    }
-    markHexEdgeCells();
-  } else if (isGomoku()) {
-    boardEl.style.display = "";
-    boardEl.style.flexDirection = "";
-    boardEl.style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
-    boardEl.style.gridTemplateRows = `repeat(${height}, minmax(0, 1fr))`;
-    boardEl.style.removeProperty("--hex-w");
-    boardEl.style.removeProperty("--hex-h");
-    boardEl.style.width = "";
-    boardEl.style.height = "";
-    boardEl.style.position = "relative";
-    boardEl.appendChild(buildGomokuGridLines(width, height));
-
-    const starPoints = new Set();
-    if (width >= 13 && height >= 13) {
-      const s = 3, m = Math.floor(width / 2), e = width - 4;
-      const sr = 3, mr = Math.floor(height / 2), er = height - 4;
-      for (const r of [sr, mr, er]) for (const c of [s, m, e]) starPoints.add(r * width + c);
-    } else if (width >= 9 && height >= 9) {
-      const s = 2, m = Math.floor(width / 2), e = width - 3;
-      const sr = 2, mr = Math.floor(height / 2), er = height - 3;
-      for (const r of [sr, mr, er]) for (const c of [s, m, e]) starPoints.add(r * width + c);
-    }
-
-    for (let row = 0; row < height; row++) {
-      for (let col = 0; col < width; col++) {
-        const idx = row * width + col;
-        const cell = document.createElement("div");
-        cell.className = "cell";
-        cell.dataset.idx = String(idx);
-        cell.dataset.row = String(row);
-        cell.dataset.col = String(col);
-        if (starPoints.has(idx)) cell.classList.add("gk-star");
-        boardEl.appendChild(cell);
-        cells[idx] = cell;
-      }
-    }
-  } else {
-    boardEl.style.display = "";
-    boardEl.style.flexDirection = "";
-    boardEl.style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
-    boardEl.style.gridTemplateRows = `repeat(${height}, minmax(0, 1fr))`;
-    boardEl.style.removeProperty("--hex-w");
-    boardEl.style.removeProperty("--hex-h");
-    boardEl.style.width = "";
-    boardEl.style.height = "";
-    boardEl.style.position = "";
-
-    for (let row = 0; row < height; row++) {
-      for (let col = 0; col < width; col++) {
-        const idx = row * width + col;
-        const cell = document.createElement("div");
-        cell.className = "cell";
-        cell.dataset.idx = String(idx);
-        cell.dataset.row = String(row);
-        cell.dataset.col = String(col);
-        boardEl.appendChild(cell);
-        cells[idx] = cell;
-      }
-    }
+function addHexLabels() {
+  const addLabel = (side, text, x, y) => {
+    const label = document.createElement("div");
+    label.className = `hex-label hex-label-${side}`;
+    label.textContent = text;
+    placeOnHexBoard(label, { x, y });
+    boardEl.appendChild(label);
+  };
+  const kLabelGap = 0.62;  // from the outer cell edge to the label centre
+  for (let col = 0; col < width; col++) {
+    const top = hexCellOrigin(0, col), bottom = hexCellOrigin(height - 1, col);
+    addLabel("p1", colLabel(col), top.x + 0.5, top.y - kLabelGap);
+    addLabel("p1", colLabel(col), bottom.x + 0.5, bottom.y + kHexCellHeight + kLabelGap);
   }
-  updateHexPreviewState();
+  for (let row = 0; row < height; row++) {
+    const left = hexCellOrigin(row, 0), right = hexCellOrigin(row, width - 1);
+    const y = left.y + kHexCellHeight / 2;
+    addLabel("p2", String(row + 1), left.x - kLabelGap, y);
+    addLabel("p2", String(row + 1), right.x + 1 + kLabelGap, y);
+  }
+}
+
+function buildBoardGrid() {
+  const cssClass = getGameConfig()?.cssClass ?? "";
+  const hex = isHex();
+  const { w, h } = hex ? hexBoardSize() : { w: width, h: height };
+  // board3d.js reads the game and the size from here.
+  Object.assign(boardEl.dataset, { game: cssClass, cols: width, rows: height });
+  document.body.dataset.board = cssClass;
+  boardStageEl.style.setProperty("--board-aspect", String(w / h));
+  boardEl.className = `board ${cssClass}`;
+  boardEl.style.gridTemplateColumns = hex ? "" : `repeat(${width}, minmax(0, 1fr))`;
+  boardEl.style.gridTemplateRows = hex ? "" : `repeat(${height}, minmax(0, 1fr))`;
+
+  const stars = isGomoku() ? gomokuStarPoints() : new Set();
+  cells = Array.from({ length: board.length }, (_, idx) => {
+    const row = Math.floor(idx / width), col = idx % width;
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    Object.assign(cell.dataset, { idx, row, col });
+    cell.style.setProperty("--row", String(row));
+    cell.classList.toggle("star", stars.has(idx));
+    if (hex) {
+      placeOnHexBoard(cell, { ...hexCellOrigin(row, col), w: 1, h: kHexCellHeight });
+      const tile = document.createElement("div");
+      tile.className = "hex-tile";
+      cell.appendChild(tile);
+    }
+    return cell;
+  });
+
+  boardEl.replaceChildren();
+  if (hex) {
+    boardEl.appendChild(buildHexGoalBands());
+    addHexLabels();
+  }
+  if (isGomoku()) boardEl.appendChild(buildGomokuGridLines(width, height));
+  boardEl.append(...cells);
+  syncTurnState();
 }
 
 function updateCell(idx) {
@@ -1811,7 +1806,8 @@ function resolveOthelloTurn(passNotice = "") {
     updateOthelloScore();
 
     if (othelloLegalMoves.size > 0) {
-      const msg = `${turnMessage(turn)} (${othelloPieceName(turn)})`;
+      const base = turnMessage(turn), piece = othelloPieceName(turn);
+      const msg = base.includes(piece) ? base : `${base} (${piece})`;
       setStatus(notice ? `${notice} ${msg}` : msg);
       if (!autoPlay.batchMode) updateTranscriptPanel(); // capture any passes just added
       scheduleNextMove();
@@ -1859,6 +1855,90 @@ function highlightCells(indices) {
     if (cell) cell.classList.add("win");
   }
   winningCells = indices.slice();
+}
+
+// --- 2D / 3D board view ---
+
+const kBoardViewKey = "learntttBoardView";
+
+// The 3D view (web/board3d.js) draws the state of the DOM board and sends clicks back to its cells, so the
+// game logic knows nothing about it. It is imported on first use, which keeps three.js out of a 2D visit.
+const kMotionKey = "learntttAnimateMoves";
+
+// Moves animate unless the visitor turns that off. The system's reduced-motion setting is not consulted.
+function initMotion() {
+  const toggle = document.getElementById("animateMoves");
+  let isOn = true;
+  try { isOn = window.localStorage.getItem(lsKey(kMotionKey)) !== "off"; } catch (e) { /* unavailable */ }
+  const apply = () => { document.documentElement.dataset.motion = isOn ? "on" : "off"; };
+  if (toggle) toggle.checked = isOn;
+  toggle?.addEventListener("change", () => {
+    isOn = toggle.checked;
+    try { window.localStorage.setItem(lsKey(kMotionKey), isOn ? "on" : "off"); } catch (e) { /* unavailable */ }
+    // Turning motion on must not replay the last move.
+    for (const cell of cells) cell.classList.remove("placed", "flipped");
+    apply();
+  });
+  apply();
+}
+
+function hasWebGl() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();  // browsers limit the number of live contexts
+  return gl !== null;
+}
+
+function initBoardView() {
+  if (!viewSwitchEl || !board3dEl) return;
+  const buttons = [...viewSwitchEl.querySelectorAll("button")];
+  let view3d = null;
+  let requested = "2d";
+
+  const show = (view) => {
+    // Showing the DOM board again would restart the last move's animation.
+    for (const cell of cells) cell.classList.remove("placed", "flipped");
+    boardStageEl.classList.toggle("is-3d", view === "3d");
+    board3dEl.hidden = view !== "3d";
+    for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+  };
+  const select = async (view) => {
+    requested = view;
+    if (view === "3d" && !view3d) {
+      viewSwitchEl.setAttribute("aria-busy", "true");
+      try {
+        if (!hasWebGl()) throw new Error("this browser gives no WebGL context");
+        const { createBoard3d } = await import("./board3d.js");
+        if (requested !== "3d") return;  // the visitor went back to 2D during the download
+        view3d ??= createBoard3d({
+          boardEl, container: board3dEl, onHover: setHoveredCell,
+          onLost: () => { view3d = null; select("2d"); },
+        });
+      } catch (err) {
+        console.warn("3D board unavailable, so the page stays in 2D:", err);
+        const button = buttons.find((b) => b.dataset.view === "3d");
+        button.disabled = true;
+        button.title = "3D needs WebGL, which this browser did not provide.";
+        requested = "2d";
+      } finally {
+        viewSwitchEl.removeAttribute("aria-busy");
+      }
+    }
+    show(requested);
+    view3d?.setActive(requested === "3d");
+  };
+
+  for (const b of buttons) {
+    b.addEventListener("click", () => {
+      try { window.localStorage.setItem(lsKey(kBoardViewKey), b.dataset.view); } catch (e) { /* unavailable */ }
+      select(b.dataset.view);
+    });
+  }
+  let stored = null;
+  try { stored = window.localStorage.getItem(lsKey(kBoardViewKey)); } catch (e) { /* unavailable */ }
+  if (stored !== "2d") {
+    show("3d");  // so the 2D board doesn't flash up while the 3D code downloads
+    select("3d");
+  }
 }
 
 // --- Board reset ---
@@ -1942,19 +2022,22 @@ function isDraw() { return board.every((cell) => cell !== 0); }
 
 // --- Core game logic ---
 
+// The side that won the finished game: 1, 2, or 0 for a draw.
+function winnerSide() {
+  if (isOthello()) {
+    const { black, white } = countOthelloPieces();
+    return othelloWinnerFromCounts(black, white);
+  }
+  // Only count as a win if there's a winning line (not a draw)
+  const last = moveHistory.at(-1);
+  return last && !last.pass && winningCells.length > 0 ? last.piece : 0;
+}
+
 function onGameOver() {
+  syncTurnState();
   // Visual batch mode: tally result and advance to next game
   if (autoPlay.batchMode && autoPlay.batchVisual) {
-    // Determine winner from board state
-    let winner = 0;
-    if (isOthello()) {
-      const { black, white } = countOthelloPieces();
-      winner = othelloWinnerFromCounts(black, white);
-    } else {
-      // Only count as a win if there's a winning line (not a draw)
-      const last = moveHistory.length ? moveHistory[moveHistory.length - 1] : null;
-      if (last && !last.pass && winningCells.length > 0) winner = last.piece;
-    }
+    const winner = winnerSide();
     tallyResult({ winner }, liveP1GoesFirst);
     recordBatchGame({ moves: moveHistory.slice(), finalBoard: board.slice(), winner }, liveP1GoesFirst);
     autoPlay.batchPlayed++;
@@ -2021,7 +2104,6 @@ function finalizeMove(row, col, piece, thinkMs) {
       gameOver = true;
       highlightCells(hexWinResult.path);
       setStatus(winMessage(piece));
-      updateHexPreviewState();
       onGameOver();
       return;
     }
@@ -2234,6 +2316,7 @@ async function makeMoveForPlayer(player) {
 // --- Undo ---
 
 function updateUndoState() {
+  syncLastMove();
   if (!undoButton) return;
   undoButton.disabled = !loaded || moveHistory.length === 0 || autoPlay.batchMode;
   // Keep the transcript in sync for live play (batch updates via its own paths).
@@ -2602,7 +2685,8 @@ function renderGraph() {
   const ctx = graphCanvas.getContext("2d");
   const rect = graphCanvas.getBoundingClientRect();
   if (!ctx) { setGraphStats("Graph canvas unavailable."); return; }
-  if (rect.width < 2 || rect.height < 2) { scheduleGraphRender(); return; }
+  // Hidden (a CNN save) or not laid out yet. The ResizeObserver in init() renders once it has a size.
+  if (rect.width < 2 || rect.height < 2) return;
   try {
     const dpr = window.devicePixelRatio || 1;
     const widthPx = Math.max(1, Math.floor(rect.width * dpr));
@@ -2613,8 +2697,8 @@ function renderGraph() {
     ctx.clearRect(0, 0, rect.width, rect.height);
 
     if (!graphNodes.length) {
-      ctx.fillStyle = "#7a8088";
-      ctx.font = "14px IBM Plex Sans, sans-serif";
+      ctx.fillStyle = "#a7bfbe";
+      ctx.font = kGraphFont;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("Load a save file to view the model graph.", rect.width / 2, rect.height / 2);
@@ -2625,8 +2709,8 @@ function renderGraph() {
     const activationSnapshot = graphMode === "activation" ? getLatestActivationSnapshot() : null;
     if (graphMode === "activation") {
       if (!anyModelPlayer()) {
-        ctx.fillStyle = "#7a8088";
-        ctx.font = "14px IBM Plex Sans, sans-serif";
+        ctx.fillStyle = "#a7bfbe";
+        ctx.font = kGraphFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("Activation unavailable (no model player).", rect.width / 2, rect.height / 2);
@@ -2634,8 +2718,8 @@ function renderGraph() {
         return;
       }
       if (!activationSnapshot) {
-        ctx.fillStyle = "#7a8088";
-        ctx.font = "14px IBM Plex Sans, sans-serif";
+        ctx.fillStyle = "#a7bfbe";
+        ctx.font = kGraphFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("No model move yet.", rect.width / 2, rect.height / 2);
@@ -2661,7 +2745,7 @@ function renderGraph() {
         const w = 0.6 + Math.min(2.8, absWeight * 1.4);
         const alpha = conn.enabled ? 0.6 : 0.25;
         ctx.lineWidth = w;
-        ctx.strokeStyle = conn.weight >= 0 ? `rgba(42, 125, 170, ${alpha})` : `rgba(196, 78, 58, ${alpha})`;
+        ctx.strokeStyle = conn.weight >= 0 ? `rgba(104, 184, 228, ${alpha})` : `rgba(238, 126, 100, ${alpha})`;
       } else {
         const fromIdx = graphActivationIndexByNodeId.get(conn.from);
         const fromAct = fromIdx === undefined ? 0 : activationSnapshot.activations[fromIdx] ?? 0;
@@ -2671,7 +2755,7 @@ function renderGraph() {
         const alphaBase = conn.enabled ? 0.20 : 0.14;
         const alpha = clamp(alphaBase + absSignal * 0.55, alphaBase, 0.78);
         ctx.lineWidth = w;
-        ctx.strokeStyle = signal >= 0 ? `rgba(196, 78, 58, ${alpha})` : `rgba(42, 125, 170, ${alpha})`;
+        ctx.strokeStyle = signal >= 0 ? `rgba(238, 126, 100, ${alpha})` : `rgba(104, 184, 228, ${alpha})`;
       }
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
@@ -4781,6 +4865,12 @@ function init() {
 
   // Board clicks
   boardEl.addEventListener("click", handleBoardClick);
+  boardEl.addEventListener("pointerover", (event) => {
+    if (event.pointerType !== "touch") setHoveredCell(event.target.closest(".cell"));
+  });
+  boardEl.addEventListener("pointerleave", () => setHoveredCell(null));
+  initMotion();
+  initBoardView();
 
   // New Game
   newGameButton.addEventListener("click", guardAsync(async () => {
@@ -5121,9 +5211,7 @@ function init() {
     graphCanvas.addEventListener("mouseleave", hideGraphTooltip);
   }
 
-  window.addEventListener("resize", () => {
-    if (graphNodes.length) scheduleGraphRender();
-  });
+  if (graphCanvas) new ResizeObserver(scheduleGraphRender).observe(graphCanvas);
 
   // Initial UI
   updatePlayerControls(1);

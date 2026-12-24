@@ -49,8 +49,21 @@ let engineNetGameId = null;
 const state = { activeGameId: null, loading: false, lastError: null, lastSource: null };
 window.__demoState = state;
 
+// The pieces of each game, drawn in its tab. Keyed by the manifest's gameType.
+const kTabIcons = {
+  1: `<path d="M3 4l8 8M11 4l-8 8" stroke="#dd4f49" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="20" cy="8" r="4.2" fill="none" stroke="#4a8fd6" stroke-width="3"/>`,
+  2: `<circle cx="8" cy="8" r="6.5" fill="#dd4f49"/><circle cx="8" cy="8" r="3.6" fill="none" stroke="#0003"/>
+      <circle cx="19" cy="8" r="6.5" fill="#f3c02c"/><circle cx="19" cy="8" r="3.6" fill="none" stroke="#0003"/>`,
+  3: `<circle cx="8.5" cy="8" r="6.4" fill="#17181b" stroke="#fff9"/><circle cx="17.5" cy="8" r="6.4" fill="#f6f3ec" stroke="#0007"/>`,
+  4: `<path d="M7.5 .8l6.2 3.6v7.2l-6.2 3.6-6.2-3.6V4.4z" fill="#dd4f49"/><path d="M19.5 .8l6.2 3.6v7.2l-6.2 3.6-6.2-3.6V4.4z" fill="#4a8fd6"/>`,
+  5: `<path d="M0 8h26M8 0v16M18 0v16" stroke="#c89a50" stroke-width="1.4"/>
+      <circle cx="8" cy="8" r="4.8" fill="#17181b" stroke="#fff9"/><circle cx="18" cy="8" r="4.8" fill="#f6f3ec" stroke="#0007"/>`,
+};
+
 let tabsEl = null;
 let blurbEl = null;
+let errorEl = null;
 let noticeEl = null;
 let reducedEl = null;
 let games = [];
@@ -96,31 +109,47 @@ function buildTabStrip() {
     btn.type = "button";
     btn.className = "demo-tab";
     btn.dataset.gameId = g.id;
-    btn.textContent = g.label;
+    btn.innerHTML = `<svg viewBox="0 0 27 16" aria-hidden="true">${kTabIcons[g.gameType] ?? ""}</svg>`;
+    btn.append(g.label);
     btn.setAttribute("aria-current", "false");
     btn.addEventListener("click", () => selectGame(g));
     tabsEl.appendChild(btn);
   }
   header.appendChild(tabsEl);
 
+  // A failed load is reported under the tabs. Loading shows as a spinner in the tab (markActiveTab).
+  errorEl = document.createElement("p");
+  errorEl.className = "demo-error";
+  errorEl.setAttribute("role", "status");
+  header.appendChild(errorEl);
+
+  const addDetails = (className, summary, before) => {
+    const el = document.createElement("details");
+    el.className = className;
+    el.append(Object.assign(document.createElement("summary"), { textContent: summary }));
+    before.before(el);
+    return el;
+  };
+
+  // The warning that this page plays the highlighted game below full strength (setNotice).
+  reducedEl = addDetails("demo-reduced", "", document.querySelector(".side-panel .meta"));
+  reducedEl.append(document.createElement("p"));
+  reducedEl.hidden = true;
+
+  const about = addDetails("demo-about", "About this net", document.getElementById("modelDetails"));
+
   blurbEl = document.createElement("p");
   blurbEl.className = "demo-blurb";
-  blurbEl.setAttribute("role", "status");
-  blurbEl.setAttribute("aria-live", "polite");
-  header.appendChild(blurbEl);
+  about.appendChild(blurbEl);
 
   // One line of per-game copy from the manifest's optional `notice` (for example a slow-device warning).
   // It follows the highlighted tab (markActiveTab), so it stays hidden for games without one.
   noticeEl = document.createElement("p");
   noticeEl.className = "demo-notice";
   noticeEl.hidden = true;
-  header.appendChild(noticeEl);
+  about.appendChild(noticeEl);
 
-  // The warning that this page plays the highlighted game below full strength (setNotice).
-  reducedEl = document.createElement("p");
-  reducedEl.className = "demo-reduced";
-  reducedEl.hidden = true;
-  header.appendChild(reducedEl);
+  for (const el of document.querySelectorAll("#modelDetails, .graph-panel, .transcript-panel")) el.open = false;
 }
 
 // Wrap the dev-only file pickers (Save file, Show-checkpoints, Sweep CSV — the whole .controls-files
@@ -139,9 +168,9 @@ function wrapAdvancedPickers() {
   const details = document.createElement("details");
   details.className = "advanced";
   const summary = document.createElement("summary");
-  summary.textContent = "Advanced (dev tools: load your own save / sweep CSV)";
+  summary.textContent = "Load your own save or sweep CSV";
   details.appendChild(summary);
-  controls.parentNode.insertBefore(details, controls);
+  document.querySelector(".side-panel .meta").appendChild(details);
   details.appendChild(controls); // move the pickers inside; listeners survive the move
 
   // Cancel any in-flight tab selection the MOMENT the user commits to an Advanced file — synchronously, on
@@ -372,6 +401,9 @@ function markActiveTab(gameId) {
     const on = btn.dataset.gameId === gameId;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-current", on ? "page" : "false");
+    btn.setAttribute("aria-busy", String(on && state.loading));
+    // On a phone the tabs are one scrolling row.
+    if (on) tabsEl.scrollTo({ left: btn.offsetLeft - (tabsEl.clientWidth - btn.offsetWidth) / 2, behavior: "smooth" });
   }
 }
 
@@ -383,7 +415,10 @@ function setNotice(gameId) {
   const g = gameId ? games.find((x) => x.id === gameId) : null;
   const show = (el, text) => { el.textContent = text; el.hidden = text === ""; };
   show(noticeEl, (g && g.notice) || "");
-  show(reducedEl, g ? reducedStrengthText(g, deriveMultiCore()) : "");
+  const reduced = g ? reducedStrengthText(g, deriveMultiCore()) : "";
+  show(reducedEl.querySelector("summary"), reduced && "Reduced strength on this page");
+  show(reducedEl.querySelector("p"), reduced);
+  reducedEl.hidden = reduced === "";
 }
 
 // Re-derive which tab reflects the net the ENGINE actually holds right now, via the getModelMeta seam,
@@ -414,11 +449,13 @@ function reconcileActiveFromEngine() {
   return state.activeGameId;
 }
 
+// kind: "blurb" (the text about the net), "loading" or "error".
 function setBlurb(text, { kind } = {}) {
   if (!blurbEl) return;
-  blurbEl.textContent = text || "";
-  blurbEl.classList.toggle("error", kind === "error");
-  blurbEl.classList.toggle("loading", kind === "loading");
+  document.body.classList.toggle("demo-loading", kind === "loading");
+  errorEl.textContent = kind === "error" ? text : "";
+  // After a failure the text describes the net that is still loaded, if any.
+  blurbEl.textContent = (kind === "error" ? games.find((g) => g.id === state.activeGameId)?.blurb : text) || "";
 }
 
 // Reflect the active game in the URL (?game=<id>) so it is copy/paste- and bookmark-stable. Always
