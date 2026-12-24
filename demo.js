@@ -192,6 +192,26 @@ function wrapAdvancedPickers() {
 
 // ---- Tab selection (load -> cross-check -> matchup) ----------------------------------------------
 
+// Waits before the second and the third try of a download that the network broke off.
+const kModelRetryDelaysMs = [1000, 3000];
+
+// Download a net. fetch() and arrayBuffer() throw a TypeError when the connection fails, which is often
+// brief on a phone, so those are tried again. An HTTP error status is final. Returns null when `wanted()`
+// turns false between tries.
+async function fetchModel(url, wanted) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.arrayBuffer();
+    } catch (err) {
+      if (!(err instanceof TypeError) || attempt >= kModelRetryDelaysMs.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, kModelRetryDelaysMs[attempt]));
+      if (!wanted()) return null;
+    }
+  }
+}
+
 async function selectGame(game) {
   const mySeq = ++selectSeq;
   state.loading = true;
@@ -216,10 +236,8 @@ async function selectGame(game) {
     // COMPRESSED bytes straight to the reused loadSaveFile() (it zstd-decompresses via its magic-byte path).
     let file;
     try {
-      const url = new URL(game.model, MANIFEST_URL);
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const buf = await resp.arrayBuffer();
+      const buf = await fetchModel(new URL(game.model, MANIFEST_URL), () => mySeq === selectSeq);
+      if (!buf) return; // superseded while waiting to try again
       // Omitting lastModified makes the File constructor default it to Date.now(), which
       // refreshModelSummary() would then render as the model's "saved <time>" — falsely dating every
       // bundled net to page-load time. There is no true save time available client-side, so pin it to 0
