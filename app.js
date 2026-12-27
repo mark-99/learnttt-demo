@@ -1882,6 +1882,24 @@ function initMotion() {
   apply();
 }
 
+const cssColor = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+// theme.js has already set the colours. This wires the switch and the parts that CSS can't reach.
+function initTheme() {
+  const buttons = [...document.querySelectorAll("#themeSwitch button")];
+  const showChoice = () => {
+    for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === window.__theme.choice));
+  };
+  const recolour = () => {
+    document.querySelector('meta[name="theme-color"]').content = cssColor("--page");
+    renderGraph();
+  };
+  for (const b of buttons) b.addEventListener("click", () => { window.__theme.set(b.dataset.themeChoice); showChoice(); });
+  window.addEventListener("themechange", recolour);
+  showChoice();
+  recolour();
+}
+
 function hasWebGl() {
   const gl = document.createElement("canvas").getContext("webgl2");
   gl?.getExtension("WEBGL_lose_context")?.loseContext();  // browsers limit the number of live contexts
@@ -2697,7 +2715,7 @@ function renderGraph() {
     ctx.clearRect(0, 0, rect.width, rect.height);
 
     if (!graphNodes.length) {
-      ctx.fillStyle = "#a7bfbe";
+      ctx.fillStyle = cssColor("--muted");
       ctx.font = kGraphFont;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -2709,7 +2727,7 @@ function renderGraph() {
     const activationSnapshot = graphMode === "activation" ? getLatestActivationSnapshot() : null;
     if (graphMode === "activation") {
       if (!anyModelPlayer()) {
-        ctx.fillStyle = "#a7bfbe";
+        ctx.fillStyle = cssColor("--muted");
         ctx.font = kGraphFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -2718,7 +2736,7 @@ function renderGraph() {
         return;
       }
       if (!activationSnapshot) {
-        ctx.fillStyle = "#a7bfbe";
+        ctx.fillStyle = cssColor("--muted");
         ctx.font = kGraphFont;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -2733,6 +2751,8 @@ function renderGraph() {
     const minWeight = graphMinWeight ? Number(graphMinWeight.value || 0) : 0;
     const showDisabled = graphShowDisabled ? graphShowDisabled.checked : true;
 
+    const blue = cssColor("--graph-blue"), red = cssColor("--graph-red");
+
     for (const conn of graphConnections) {
       if (!showDisabled && !conn.enabled) continue;
       if (Math.abs(conn.weight) < minWeight) continue;
@@ -2745,7 +2765,7 @@ function renderGraph() {
         const w = 0.6 + Math.min(2.8, absWeight * 1.4);
         const alpha = conn.enabled ? 0.6 : 0.25;
         ctx.lineWidth = w;
-        ctx.strokeStyle = conn.weight >= 0 ? `rgba(104, 184, 228, ${alpha})` : `rgba(238, 126, 100, ${alpha})`;
+        ctx.strokeStyle = `rgba(${conn.weight >= 0 ? blue : red}, ${alpha})`;
       } else {
         const fromIdx = graphActivationIndexByNodeId.get(conn.from);
         const fromAct = fromIdx === undefined ? 0 : activationSnapshot.activations[fromIdx] ?? 0;
@@ -2755,7 +2775,7 @@ function renderGraph() {
         const alphaBase = conn.enabled ? 0.20 : 0.14;
         const alpha = clamp(alphaBase + absSignal * 0.55, alphaBase, 0.78);
         ctx.lineWidth = w;
-        ctx.strokeStyle = signal >= 0 ? `rgba(238, 126, 100, ${alpha})` : `rgba(104, 184, 228, ${alpha})`;
+        ctx.strokeStyle = `rgba(${signal >= 0 ? red : blue}, ${alpha})`;
       }
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
@@ -4869,6 +4889,7 @@ function init() {
     if (event.pointerType !== "touch") setHoveredCell(event.target.closest(".cell"));
   });
   boardEl.addEventListener("pointerleave", () => setHoveredCell(null));
+  initTheme();
   initMotion();
   initBoardView();
 

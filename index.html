@@ -18,6 +18,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>learnTTT Play</title>
     <meta name="theme-color" content="#102d32" />
+    <script src="theme.js"></script>
     <!-- Fonts are SELF-HOSTED (web/dm-fonts.css + web/fonts/*.woff2), not linked from
          fonts.googleapis.com. Under COEP: require-corp (needed for the threaded WASM
          bundle's SharedArrayBuffer, docs/PLAN-wasm-web-speedup.md §8.2) a cross-origin
@@ -32,17 +33,27 @@
     <div class="app">
       <header>
         <div class="masthead">
-          <div>
-            <h1>learnTTT</h1>
-            <!-- Advanced/dev copy is the default text; app.js init() swaps in data-demo under ?demo=1. -->
-            <p class="subtitle" id="pageSubtitle"
-               data-demo="Play against a neural net that runs in your browser, or set both players to Model and watch.">
-              Load a save file and play against the best model. No training, just inference.
-            </p>
+          <h1>learnTTT</h1>
+          <div class="masthead-tools">
+            <!-- Demo <-> Advanced mode switch; label + target set by app.js init() (present in both
+                 modes). Starts hidden so it never flashes empty before the module script wires it. -->
+            <a id="modeToggle" class="mode-toggle" hidden></a>
+            <!-- Wired by app.js initTheme. -->
+            <div id="themeSwitch" class="segmented" role="group" aria-label="Colour theme">
+              <button type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light" title="Light">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor" /><path d="M8 .8v2M8 13.2v2M.8 8h2M13.2 8h2M2.9 2.9l1.4 1.4M11.7 11.7l1.4 1.4M2.9 13.1l1.4-1.4M11.7 4.3l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+              </button>
+              <button type="button" data-theme-choice="auto" aria-pressed="false" title="Follow the browser or system setting">Auto</button>
+              <button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark" title="Dark">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.9 10.2A6.3 6.3 0 0 1 5.8 2.1a6.3 6.3 0 1 0 8.1 8.1z" fill="currentColor" /></svg>
+              </button>
+            </div>
           </div>
-          <!-- Demo <-> Advanced mode switch; label + target set by app.js init() (present in both
-               modes). Starts hidden so it never flashes empty before the module script wires it. -->
-          <a id="modeToggle" class="mode-toggle" hidden></a>
+          <!-- Advanced/dev copy is the default text; app.js init() swaps in data-demo under ?demo=1. -->
+          <p class="subtitle" id="pageSubtitle"
+             data-demo="Play against a neural net that runs in your browser, or set both players to Model and watch.">
+            Load a save file and play against the best model. No training, just inference.
+          </p>
         </div>
       </header>
 
@@ -51,7 +62,7 @@
           <div class="board-bar">
             <div id="status" class="status">Waiting for a save file.</div>
             <!-- 2D is the DOM board. 3D is web/board3d.js, the default, loaded by app.js initBoardView. -->
-            <div id="viewSwitch" class="view-switch" role="group" aria-label="Board view">
+            <div id="viewSwitch" class="segmented" role="group" aria-label="Board view">
               <button type="button" data-view="2d" aria-pressed="true">2D</button>
               <button type="button" data-view="3d" aria-pressed="false">3D</button>
             </div>

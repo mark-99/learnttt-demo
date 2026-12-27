@@ -16,6 +16,8 @@ const kHopMs = 420;                    // the winning pieces hop one after the o
 const kHopDelayMs = 480;
 const kHopStaggerMs = 70;
 const kDimmed = 0.42;                  // how much colour the other pieces keep when a game is won
+const kFloorShadow = 0.3;
+const kFloorShadowBehindHoles = 0.15;  // on a light page, a darker shadow looks like grey discs in the holes of Connect 4
 const kHexRadius = 1 / Math.sqrt(3);  // cells are one unit wide
 
 const isMotionOff = () => document.documentElement.dataset.motion === "off";  // set by app.js initMotion
@@ -416,6 +418,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
   let stage = null;                        // the group that holds everything belonging to that board
   let pieces = new Map();                  // idx -> { object, side }
   let marks = null;
+  let floorShadow = null;                  // the material of the shadow under the board
   let hovered = -1;
   let isWon = false;
   let dimMaterials = new Map();            // a shared piece material -> its darker copy
@@ -518,6 +521,11 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     pieces = new Map();
   }
 
+  function setFloorShadow() {
+    const isLight = document.documentElement.dataset.theme === "light";
+    floorShadow.opacity = game.upright && isLight ? kFloorShadowBehindHoles : kFloorShadow;
+  }
+
   function rebuild() {
     disposeStage();
     const { game: name, cols, rows } = boardEl.dataset;
@@ -535,7 +543,9 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     stage.add(game.board, marks);
 
     const [min, max] = game.box;
-    const floor = mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.3 }), { cast: false });
+    const floor = mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial(), { cast: false });
+    floorShadow = floor.material;
+    setFloorShadow();
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = game.floorY ?? min.y - 0.4;
     stage.add(floor);
@@ -753,6 +763,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     pressed = null;
     if (isClick && e.button === 0) cells()[pickCell(e)]?.click();
   });
+  window.addEventListener("themechange", () => { if (game) { setFloorShadow(); requestFrame(); } });
   canvas.addEventListener("webglcontextlost", (e) => { setActive(false); controls.dispose(); onLost(); });
 
   const resizeObserver = new ResizeObserver(resize);
