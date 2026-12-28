@@ -7,12 +7,25 @@
 // §6.1 — the ONE forward-compat seam this plan owns. `multiCore` is passed in (the demo derives it from
 // the companion speedup plan's cross-origin-isolation signal, web/demo.js `deriveMultiCore`), so this
 // helper stays pure and testable with multiCore true/false. A game opts into the threaded sim budget
-// PURELY by the manifest declaring a numeric `simsThreaded`; the manifest omits it for models the
-// threaded build does not accelerate (TTT's NEAT net) or that gain nothing from more sims, which then
-// use `sims` everywhere.
+// PURELY by the manifest declaring a numeric `simsThreaded`; the manifest omits it for models that gain
+// nothing from more sims (TTT), which then use `sims` everywhere.
 export function simCount(game, multiCore) {
   if (game && multiCore === true && Number.isFinite(game.simsThreaded)) return game.simsThreaded;
   return game ? game.sims : undefined;
+}
+
+// The strength levels the visitor picks from, by player type (docs/web-demo.md "Levels"). At Strong a model
+// searches with the game's full budget and the heuristic looks `heuristicPly` ahead. The levels below it
+// come from the manifest, where a model plays from its policy head at a temperature, and the heuristic
+// looks less far ahead or plays a share of random moves. `heuristic` is null for a game without one.
+export function levelSettings(game) {
+  const model = (level) => ({ policyTemperature: level?.policyTemperature ?? null });
+  const heuristic = (level) => ({ ply: level.ply, randomShare: level.randomShare ?? 0 });
+  const { easy, medium } = game.modelLevels, h = game.heuristicLevels;
+  return {
+    model: { easy: model(easy), medium: model(medium), strong: model(null) },
+    heuristic: h ? { easy: heuristic(h.easy), medium: heuristic(h.medium), strong: heuristic({ ply: game.heuristicPly }) } : null,
+  };
 }
 
 // The warning for a page that searches less than the game's full budget because its engine runs on one
@@ -35,14 +48,7 @@ export function modelBasename(modelPath) {
 }
 
 const kMatchupTypes = new Set(["human", "model", "heuristic"]);
-// NEAT_POPULATION games — the only ones that carry a champion-member pin. Mirrors build-demo-bundle.sh
-// --check's NEAT_GAMES so both validators agree on where a `neatMember` is allowed.
-const kNeatGames = new Set(["ttt"]);
-// `selector` is a fixed UI-mode enum, NOT a population size: 0 = Elo, 1 = Best by Playoff, 2 = Best vs
-// Heuristic (app.js applyModelConfig / restorePlayerConfigFromStorage, which bounds it 0..2). A pin above
-// this range would be silently coerced/rejected by the wasm, so reject it up front (mirrors the static
-// checker in build-demo-bundle.sh --check).
-const kSelectorMax = 2;
+const kManifestLevels = ["easy", "medium"]; // Strong is the game's own `sims`/`simsThreaded`/`heuristicPly`
 
 // Validate the demo manifest (§5) and return its games sorted by `order`. Throws an Error naming EVERY
 // problem (not just the first) so a malformed/short manifest surfaces a clear message instead of the
@@ -66,6 +72,7 @@ export function validateManifest(manifest) {
   const seenIds = new Set();
   const seenOrders = new Set();
   const isPosInt = (v) => Number.isInteger(v) && v > 0;
+  const isPositive = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
   const winLengthGames = new Set(["ttt", "connect4", "gomoku"]); // games that USE win-length (§5)
 
   games.forEach((g, i) => {
@@ -102,31 +109,29 @@ export function validateManifest(manifest) {
     if (g.fpuReduction != null && !(typeof g.fpuReduction === "number" && Number.isFinite(g.fpuReduction) && g.fpuReduction >= 0)) {
       errs.push(`${where}: \`fpuReduction\`, when present, must be a number >= 0`);
     }
+    // modelLevels / heuristicLevels: the settings of the levels below Strong (levelSettings). Every game has
+    // the first, and exactly the games with a `heuristicPly` have the second.
+    for (const name of kManifestLevels) {
+      // The engine takes the temperature as a float, so it must stay finite and > 0 as one.
+      const temperature = g.modelLevels?.[name]?.policyTemperature;
+      if (!isPositive(temperature) || !isPositive(Math.fround(temperature))) {
+        errs.push(`${where}: \`modelLevels.${name}.policyTemperature\` must be a number > 0 that a float can hold`);
+      }
+      if (g.heuristicPly == null) continue;
+      const h = g.heuristicLevels?.[name];
+      if (!isPosInt(h?.ply)) errs.push(`${where}: \`heuristicLevels.${name}.ply\` must be a positive integer`);
+      if (h?.randomShare != null && !(isPositive(h.randomShare) && h.randomShare < 1)) {
+        errs.push(`${where}: \`heuristicLevels.${name}.randomShare\`, when present, must be a number between 0 and 1`);
+      }
+    }
+    if (g.heuristicPly == null && g.heuristicLevels != null) {
+      errs.push(`${where}: \`heuristicLevels\` needs a \`heuristicPly\``);
+    }
     const m = g.defaultMatchup;
     if (!m || typeof m !== "object") errs.push(`${where}: missing \`defaultMatchup\` object`);
     else {
       if (!kMatchupTypes.has(m.p1)) errs.push(`${where}: \`defaultMatchup.p1\` must be human|model|heuristic`);
       if (!kMatchupTypes.has(m.p2)) errs.push(`${where}: \`defaultMatchup.p2\` must be human|model|heuristic`);
-    }
-    // neatMember: REQUIRED for a NEAT save, must be null otherwise (mirrors build-demo-bundle.sh --check).
-    // Range-bound, not just type-check: `selector` is the 0..kSelectorMax UI-mode enum (0 = Elo, else a
-    // best-selector slot; applyModelConfig) and `eloRank` is a 1-based rank (champion = rank 1). A pin
-    // outside those ranges is nonsensical — applyModelConfig would reject/coerce it in the wasm while
-    // demoApplyMatchup still reported success, seating the wrong (or no) member.
-    const isNeat = typeof g.id === "string" && kNeatGames.has(g.id);
-    if (isNeat) {
-      // A NEAT save is useless without its champion pin: absent it, the controller falls back to the
-      // localStorage-restored member and can seat a stale/non-champion net that still validates.
-      const nm = g.neatMember;
-      if (nm == null || typeof nm !== "object"
-          || !(Number.isInteger(nm.selector) && nm.selector >= 0 && nm.selector <= kSelectorMax)
-          || !(Number.isInteger(nm.eloRank) && nm.eloRank >= 1)) {
-        errs.push(`${where}: \`neatMember\` {selector:int 0..${kSelectorMax}, eloRank:int>=1} required for a NEAT save`);
-      }
-    } else if (g.neatMember != null) {
-      // A champion-member pin is meaningful ONLY for a NEAT save; on any other game applyMatchup ignores
-      // it (isNeatSave() false), so reject it here too.
-      errs.push(`${where}: \`neatMember\` must be null for a non-NEAT game (${g.id})`);
     }
     if (g.blurb != null && typeof g.blurb !== "string") errs.push(`${where}: \`blurb\`, when present, must be a string`);
     // notice: optional one-line copy the controller shows under the blurb for this game only (for example a

@@ -30,16 +30,15 @@
         "height": 3,
         "winLength": 3
       },
-      "metric": "none (solved; BvH trivially saturated)",
+      "metric": "minimax (every legal position)",
       "csv": null,
-      "pin": "saves/ttt.sav.zst",
-      "strategy": "NEAT_POPULATION v4",
-      "evalSims": null,
+      "pin": "saves/ttt-cnn2x16-seed11.sav",
+      "strategy": "ALPHAZERO_CNN 2x16 (self-play only, 100,000 games)",
+      "evalSims": 100,
       "gatePly": null,
-      "strip": false,
-      "copyThrough": true,
-      "approxZstMB": 0.06,
-      "note": "30M-cycle NEAT champion the dev app ships; only canonical is already .zst (no raw ttt.sav) -> copy through, verify zstd -t. Documented BvH exception (no ttt-*-sweep.csv). Heuristic opponent N/A (supportsHeuristic:false) -> matchup is Human-vs-Model / Model-vs-Model only."
+      "strip": true,
+      "approxZstMB": 0.13,
+      "note": "Replaced the NEAT_POPULATION v4 champion saves/ttt.sav.zst on 2026-12-27, because that net lost as either side against correct play (at 100 sims it had losing moves as the first and as the second player). This net has no losing move and no missed win in any of the 4,520 legal unfinished positions at 25, 50, 100 and 250 sims, on both web engines, counting every root move whose sampling weight is over 1e-6 of the top one's. Heuristic opponent N/A (supportsHeuristic:false) -> matchup is Human-vs-Model / Model-vs-Model only."
     },
     "connect4": {
       "label": "Connect 4",

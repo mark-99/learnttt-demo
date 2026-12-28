@@ -28,10 +28,9 @@ let engineCapabilities = null;
 // awaits it so a save-swap / new-game / config-change never mutates gState under a live worker
 // (the use-after-free barrier is Promise-resolution, PLAN §9.4).
 let activeSearch = null;
-// Monotonic cancel epoch, bumped by cancelAndQuiesceSearch() the instant it decides to cancel a
-// live search — BEFORE it awaits quiescence. makeMoveForPlayer / playHeadlessGame snapshot it
-// before their search await and DISCARD an otherwise-OK result whose epoch advanced. This closes
-// the window where the coordinator publishes SEARCH_OK in the microtask just before the cancel
+// Monotonic cancel epoch, bumped by every cancelAndQuiesceSearch() call, BEFORE it awaits
+// quiescence. makeMoveForPlayer / playHeadlessGame snapshot it before their search await and DISCARD
+// an otherwise-OK result whose epoch advanced. This closes the window where the coordinator publishes SEARCH_OK in the microtask just before the cancel
 // flag flips: moveGeneration alone can't catch it because mutation callers bump moveGeneration
 // only AFTER quiescence, not before the await (§9.4). Kept separate from moveGeneration so the
 // quiesce's own invalidation never poisons callers (e.g. the sweep-CSV loader) that use
@@ -137,10 +136,20 @@ let othelloIllegalMoveFallbacks = 0;
 
 // Per-player configuration. The ply is a placeholder that model load replaces with
 // getDefaultHeuristicPly(), which is each game's own default (Gomoku's is 4).
+// `level` is the demo's strength level, and null in the Advanced view. applyLevel() turns it into the
+// settings after it. A model with a `policyTemperature` plays straight from its policy head without
+// searching, and `randomShare` is the share of a heuristic player's moves that are random.
+const kNoLevel = { level: null, policyTemperature: null, randomShare: 0 };
 let playerConfig = {
-  1: { type: "human", sims: 25600, selector: 0, eloRank: 1, ply: 2 },
-  2: { type: "model", sims: 25600, selector: 0, eloRank: 1, ply: 2 },
+  1: { type: "human", sims: 25600, selector: 0, eloRank: 1, ply: 2, ...kNoLevel },
+  2: { type: "model", sims: 25600, selector: 0, eloRank: 1, ply: 2, ...kNoLevel },
 };
+// The settings of each strength level for the demo's current game (demo-core.js levelSettings), or null.
+let demoLevels = null;
+const kDefaultLevel = "medium";
+const kLevelKey = "learntttLevel";
+// The level the visitor picked last. Every game a tab starts uses it for both players.
+let pickedLevel = null;
 
 // WASM model config cache — avoids redundant rebuilds per move
 let lastAppliedConfig = { selector: -1, eloRank: -1, player: -1 };
@@ -859,7 +868,7 @@ function updateGraphStatsForMode() {
   }
   const evalLabel = Number.isFinite(snap.eval) ? snap.eval.toFixed(2) : "n/a";
   const pLabel = snap.player ? `P${snap.player}` : "AI";
-  setGraphStats(`${pLabel} move #${snap.moveNumber} (${snap.moveRef}): ${snap.sims} sims, eval ${evalLabel}`);
+  setGraphStats(`${pLabel} move #${snap.moveNumber} (${snap.moveRef}): ${snap.strength}, eval ${evalLabel}`);
 }
 
 function updateGraphModeAvailability() {
@@ -922,8 +931,15 @@ function updatePlayerControls(player) {
   const modelParams = panel.querySelector(".model-params");
   const heuristicParams = panel.querySelector(".heuristic-params");
 
-  if (modelParams) modelParams.hidden = type !== "model";
-  if (heuristicParams) heuristicParams.hidden = type !== "heuristic";
+  // The demo shows one strength level, and the Advanced view shows the settings behind it.
+  const levelParams = panel.querySelector(".level-params");
+  if (levelParams) {
+    levelParams.hidden = !demoMode || type === "human";
+    levelParams.querySelector(".player-level").value = cfg.level ?? kDefaultLevel;
+  }
+  if (modelParams) modelParams.hidden = demoMode || type !== "model";
+  if (heuristicParams) heuristicParams.hidden = demoMode || type !== "heuristic";
+  document.body.classList.toggle("plays-strong", [1, 2].some((p) => isModel(p) && playerConfig[p].level === "strong"));
 
   if (type === "model") {
     const modelSelect = panel.querySelector(".player-model-select");
@@ -976,7 +992,8 @@ function updatePlayerControls(player) {
     }
   }
 
-  if (type === "heuristic") {
+  // A level can use a lookahead that this list doesn't offer, so its ply stays as it is.
+  if (type === "heuristic" && cfg.level === null) {
     const strengthSelect = heuristicParams?.querySelector(".player-strength");
     if (strengthSelect) {
       const options = getHeuristicPlyOptions();
@@ -990,6 +1007,24 @@ function updatePlayerControls(player) {
   }
 
   updatePlayerHeader(player);
+}
+
+// Give a player a strength level of the current demo game.
+function applyLevel(player, level) {
+  const cfg = playerConfig[player];
+  cfg.level = level;
+  Object.assign(cfg, demoLevels.model[level], demoLevels.heuristic?.[level]);
+}
+
+// The settings a computer player plays with, for the play info line, the graph and the transcript.
+function strengthText(cfg) {
+  const settings = () => {
+    if (cfg.type === "heuristic")
+      return `ply ${cfg.ply ?? getDefaultHeuristicPly()}` + (cfg.randomShare > 0 ? `, ${Math.round(cfg.randomShare * 100)}% random moves` : "");
+    if (cfg.policyTemperature !== null) return `no search, policy temperature ${cfg.policyTemperature}`;
+    return `${cfg.sims ?? getDefaultModelSims()} sims`;
+  };
+  return cfg.level === null ? settings() : `${cfg.level}: ${settings()}`;
 }
 
 function updatePlayerHeader(player) {
@@ -1010,10 +1045,9 @@ function updatePlayInfo() {
   for (const p of [1, 2]) {
     const cfg = playerConfig[p];
     if (cfg.type === "heuristic") {
-      const plyLabel = cfg.ply <= 1 ? "HEURISTIC (ply 1)" : `NEGAMAX (ply ${cfg.ply})`;
-      parts.push(`P${p}: ${plyLabel}`);
+      parts.push(`P${p}: ${cfg.ply <= 1 ? "HEURISTIC" : "NEGAMAX"} (${strengthText(cfg)})`);
     } else if (cfg.type === "model") {
-      parts.push(`P${p}: MCTS (${cfg.sims} sims)`);
+      parts.push(`P${p}: ${cfg.policyTemperature !== null ? "POLICY" : "MCTS"} (${strengthText(cfg)})`);
     }
   }
   playInfo.textContent = parts.length ? parts.join(" | ") : "";
@@ -2209,7 +2243,6 @@ async function makeMoveForPlayer(player) {
   }
 
   copyBoardToWasm();
-  let strength;
   let move = -1;
   // Capture the scheduler generation so a mutation that supersedes this move (new game / undo /
   // config change bumps moveGeneration) is rejected after the await instead of playing stale.
@@ -2238,24 +2271,22 @@ async function makeMoveForPlayer(player) {
       setError("Heuristic opponent unavailable (rebuild WASM).");
       return;
     }
-    strength = Math.max(1, cfg.ply ?? getDefaultHeuristicPly());
-    const res = await requestHeuristicMove(movePlayerTurn, strength);
-    console.log(`heuristic move: ${(performance.now() - searchStart).toFixed(1)}ms (ply=${strength})`);
+    const res = await requestHeuristicMove(movePlayerTurn, cfg);
+    console.log(`heuristic move: ${(performance.now() - searchStart).toFixed(1)}ms (${strengthText(cfg)})`);
     if (res === HEURISTIC_CANCELLED || searchCancelEpoch !== cancelEpoch || gen !== moveGeneration || gameOver)
       return;
     move = res.move;
     if (res.counted) noteHeuristicMove(movePlayerTurn);
   } else {
-    strength = Math.max(0, cfg.sims ?? getDefaultModelSims());
     let res;
     try {
-      res = await beginModelSearch(movePlayerTurn, strength);
+      res = await beginModelMove(movePlayerTurn, cfg);
     } catch (err) {
       console.error("[engine] search failed:", err);
-      setError("AI search failed.");
+      setError("AI search failed. Reload the page, or try again in a few minutes.");
       return;
     }
-    console.log(`model move: ${(performance.now() - searchStart).toFixed(1)}ms (sims=${strength}, thr=${usingThreadedEngine})`);
+    console.log(`model move: ${(performance.now() - searchStart).toFixed(1)}ms (${strengthText(cfg)}, thr=${usingThreadedEngine})`);
     // Route the terminal status (pinned-decision C): FATAL -> case-(3) reload; CANCELLED/stale ->
     // ignore (a superseding move / mutation already moved on); OK -> play the move below.
     if (res.status === SEARCH_FATAL) {
@@ -2281,7 +2312,7 @@ async function makeMoveForPlayer(player) {
 
   if (isOthello()) {
     if (move === OTH_PASS_MOVE || move < 0) {
-      if (cfg.type === "model") captureAiActivationSnapshot(-1, -1, strength, player);
+      if (cfg.type === "model") captureAiActivationSnapshot(-1, -1, player);
       const passingPiece = turn;
       moveHistory.push({ pass: true, piece: turn, thinkMs });
       updateUndoState();
@@ -2309,7 +2340,7 @@ async function makeMoveForPlayer(player) {
     const col = move % width;
     const flips = applyOthelloMove(move, turn);
     if (!flips.length) { setError("AI selected an invalid move."); return; }
-    if (cfg.type === "model") captureAiActivationSnapshot(row, col, strength, player);
+    if (cfg.type === "model") captureAiActivationSnapshot(row, col, player);
     moveHistory.push({ idx: move, piece: turn, flips, thinkMs });
     updateUndoState();
     turn = turn === 1 ? 2 : 1;
@@ -2321,12 +2352,12 @@ async function makeMoveForPlayer(player) {
     const row = Math.floor(move / width);
     const col = move % width;
     if (board[row * width + col] !== 0) { setError("AI selected an invalid move."); return; }
-    if (cfg.type === "model") captureAiActivationSnapshot(row, col, strength, player);
+    if (cfg.type === "model") captureAiActivationSnapshot(row, col, player);
     finalizeMove(row, col, turn, thinkMs);
   } else {
     const dropRow = findDropRow(move);
     if (dropRow < 0) { setError("AI selected a full column."); return; }
-    if (cfg.type === "model") captureAiActivationSnapshot(dropRow, move, strength, player);
+    if (cfg.type === "model") captureAiActivationSnapshot(dropRow, move, player);
     finalizeMove(dropRow, move, turn, thinkMs);
   }
 }
@@ -2424,7 +2455,7 @@ function undoLastTurn() {
 
 // --- Activation snapshot ---
 
-function captureAiActivationSnapshot(row, col, sims, player) {
+function captureAiActivationSnapshot(row, col, player) {
   if (!loaded || !Module) return;
   const slot = liveSlot(player);
   if (!isModel(slot)) return;
@@ -2443,7 +2474,7 @@ function captureAiActivationSnapshot(row, col, sims, player) {
   const snapshot = {
     moveNumber: arr.length + 1,
     moveRef: formatMoveReference(row, col),
-    sims,
+    strength: strengthText(playerConfig[slot]),
     eval: evalValue,
     activations,
     player: slot,
@@ -2888,9 +2919,9 @@ async function cancelBatch() {
   autoPlay.batchVisual = false;
   autoPlay.running = false;
   // §9.4: invalidate any move already queued in runMoveWithThinking's initial rAF. A visual-batch move
-  // can be waiting THERE before its search is live (activeSearch still null), so cancelAndQuiesceSearch
-  // below — which no-ops on a null activeSearch — wouldn't stop it; the pending callback would then
-  // start a search under freshly-re-enabled controls. Bumping the generation makes that callback bail.
+  // can be waiting THERE before it has snapshotted searchCancelEpoch, so the epoch bump in
+  // cancelAndQuiesceSearch below wouldn't stop it; the pending callback would then start a search
+  // under freshly-re-enabled controls. Bumping the generation makes that callback bail.
   moveGeneration++;
   restoreBatchDelay();
   updateBatchDisplay();
@@ -2917,10 +2948,10 @@ async function pauseAutoPlay() {
   if (autoPlay.timerId) { clearTimeout(autoPlay.timerId); autoPlay.timerId = null; }
   resetThinking();
   // §9.4: invalidate any move already queued in runMoveWithThinking's initial rAF. A CvC/visual-batch
-  // move can be waiting THERE before its search is live (activeSearch still null), so
-  // cancelAndQuiesceSearch below no-ops and wouldn't stop it — it would then start a search AFTER
-  // pause with controls re-enabled (config-change use-after-free). Bumping the generation makes that
-  // pending callback bail; it also discards an in-flight move whose result would otherwise land post-pause.
+  // move can be waiting THERE before it has snapshotted searchCancelEpoch, so the epoch bump in
+  // cancelAndQuiesceSearch below wouldn't stop it — it would then start a search AFTER pause with
+  // controls re-enabled (config-change use-after-free). Bumping the generation makes that pending
+  // callback bail; it also discards an in-flight move whose result would otherwise land post-pause.
   moveGeneration++;
   if (!autoPlay.batchMode) {
     // §9.4: a CvC model move may still be running on the pool. Quiesce it BEFORE re-enabling the
@@ -3106,22 +3137,20 @@ async function playHeadlessGame(p1GoesFirst) {
     const searchStart = performance.now();
 
     if (cfg.type === "heuristic") {
-      const strength = Math.max(1, cfg.ply ?? getDefaultHeuristicPly());
       // Off the main thread like the model branch below. A cancelled job means a mutation is
       // superseding this game, so stop the batch without tallying, as for a cancelled model search.
       const cancelEpoch = searchCancelEpoch;
-      const res = await requestHeuristicMove(currentTurn, strength);
+      const res = await requestHeuristicMove(currentTurn, cfg);
       if (res === HEURISTIC_CANCELLED || searchCancelEpoch !== cancelEpoch)
         return { cancelled: true };
       move = res.move;
       if (res.counted) noteHeuristicMove(currentTurn);
     } else {
-      const strength = Math.max(0, cfg.sims ?? getDefaultModelSims());
       // Route through the shared async call shape so the threaded engine runs OFF the main thread
       // here too (a headless batch otherwise freezes the tab per move). beginModelSearch registers
       // the in-flight search so a mid-batch save-load awaits pool quiescence (§9.4).
       const cancelEpoch = searchCancelEpoch;
-      const res = await beginModelSearch(currentTurn, strength);
+      const res = await beginModelMove(currentTurn, cfg);
       if (res.status === SEARCH_FATAL) {
         forceFallbackReload("worker OOM / fatal during headless search");
         // Sentinel (not done(0)): the reload supersedes the game, but returning a {winner:0} result
@@ -3313,12 +3342,11 @@ function transcriptPlayerDescriptor(slot) {
   if (!cfg) return `Player ${slot}`;
   if (cfg.type === "human") return "Human";
   if (cfg.type === "heuristic") {
-    return `Heuristic (ply ${cfg.ply ?? getDefaultHeuristicPly()})`;
+    return `Heuristic (${strengthText(cfg)})`;
   }
   // model
-  const sims = cfg.sims ?? getDefaultModelSims();
   const file = currentSaveFileName || "(loaded save)";
-  return `Model — ${file} [${bestSelectorLabel(slot)}, ${sims} sims]`;
+  return `Model — ${file} [${bestSelectorLabel(slot)}, ${strengthText(cfg)}]`;
 }
 
 // Rich one-line summary of the loaded save (cycles / mode / topology / Elo).
@@ -3728,8 +3756,8 @@ async function loadSaveFile(file) {
   // Reset player configs to defaults
   const defaultSims = getDefaultModelSims();
   const defaultPly = getDefaultHeuristicPly();
-  playerConfig[1] = { type: "human", sims: defaultSims, selector: 0, eloRank: 1, ply: defaultPly };
-  playerConfig[2] = { type: "model", sims: defaultSims, selector: 0, eloRank: 1, ply: defaultPly };
+  playerConfig[1] = { type: "human", sims: defaultSims, selector: 0, eloRank: 1, ply: defaultPly, ...kNoLevel };
+  playerConfig[2] = { type: "model", sims: defaultSims, selector: 0, eloRank: 1, ply: defaultPly, ...kNoLevel };
 
   // Restore from localStorage if available
   restorePlayerConfigFromStorage();
@@ -3992,6 +4020,12 @@ function restorePlayerConfigFromStorage() {
   } catch (e) { /* localStorage unavailable */ }
 }
 
+function storedLevel() {
+  let level = null;
+  try { level = localStorage.getItem(lsKey(kLevelKey)); } catch (e) { /* localStorage unavailable */ }
+  return level !== null && Object.hasOwn(demoLevels.model, level) ? level : kDefaultLevel;
+}
+
 // --- Demo API (window.__demo) — the thin, additive seam demo.js drives (§7 Phase 2) ---
 // Every method is a wrapper over existing engine functions; the surface is intentionally tiny so
 // demo.js couples to as few app.js internals as possible. window.__demo itself is assembled in init()
@@ -4099,7 +4133,7 @@ function runCoordinatedLoad(loadFn, source) {
 }
 
 // Apply the manifest matchup AFTER a successful, validated load so it wins over the localStorage restore
-// (§2 ordering hazard). Sets per-side type/sims/ply (+ the NEAT champion-member pin for TTT), refreshes
+// (§2 ordering hazard). Sets per-side type/sims/ply and the strength level, refreshes
 // the existing controls, and starts a new game. Returns {ok} / {ok:false,error}.
 function demoApplyMatchup(matchup) {
   if (!loaded) return { ok: false, error: "no model loaded" };
@@ -4108,21 +4142,14 @@ function demoApplyMatchup(matchup) {
     if (t === "heuristic" && !canUseHeuristicOpponent()) return "model";  // TTT has no heuristic opponent
     return (t === "human" || t === "model" || t === "heuristic") ? t : "model";
   };
+  demoLevels = m.levels ?? null;
+  if (demoLevels) pickedLevel ??= storedLevel();
   for (const p of [1, 2]) {
     playerConfig[p].type = coerceType(p === 1 ? m.p1 : m.p2);
     if (typeof m.sims === "number" && m.sims >= 0) playerConfig[p].sims = m.sims;
     if (typeof m.ply === "number" && m.ply >= 1) playerConfig[p].ply = m.ply;
-    // NEAT champion-member pin (TTT): overrides the localStorage-restored selector/eloRank that would
-    // otherwise seat a stale member for a returning visitor (§3.1/§5). Fixed-topology nets omit it.
-    // reviewer-flagged (#22 "applied to both players regardless of type"), NOT taken: seating the
-    // champion member on BOTH sides is intentional — if the user later switches the human side to a
-    // model the champion is already pinned; guarding on type==='model' would drop that. Selector/eloRank
-    // are never read for a human player, so writing them is harmless (the finding agrees).
-    if (m.neatMember && isNeatSave()) {
-      if (Number.isInteger(m.neatMember.selector)) playerConfig[p].selector = m.neatMember.selector;
-      if (Number.isInteger(m.neatMember.eloRank)) playerConfig[p].eloRank = m.neatMember.eloRank;
-      savedEloRank[p] = playerConfig[p].eloRank;
-    }
+    if (demoLevels) applyLevel(p, pickedLevel);
+    else Object.assign(playerConfig[p], kNoLevel);
   }
   moveGeneration++;  // discard any move scheduled under the previous matchup
   invalidateModelConfigCache();
@@ -4140,11 +4167,9 @@ function demoApplyMatchup(matchup) {
   updatePlayerControls(2);
   updateAutoplayVisibility();
   updateGraphPlayerSelect();
-  // The pin may have re-seated the NEAT champion member (selector/eloRank) AFTER loadSaveFile already
-  // populated the summary + graph for the localStorage-restored member, so refresh both to show the
-  // topology / statistics of the member that will actually play. Also re-evaluate activation-graph
-  // availability now that player types may have flipped (e.g. all-human -> model play). Mirrors the
-  // refresh applySweepRank does after an eloRank change; pass the retained File so the game-info "saved"
+  // Refresh the summary and the graph for the players that will play, because loadSaveFile filled both in
+  // for the localStorage-restored ones. Also re-evaluate activation-graph availability now that player
+  // types may have flipped (e.g. all-human -> model play). Pass the retained File so the game-info "saved"
   // time stays accurate (the demo loads a fetched File, so saveInput.files is empty).
   refreshModelSummary(currentSaveFile || saveInput?.files?.[0]);
   loadGraphData();
@@ -4334,6 +4359,11 @@ function instantiateEngineFactory() {
     locateFile: (path) => new URL(path, import.meta.url).toString(),
     print: (text) => console.log("[WASM]", text),
     printErr: (text) => console.error("[WASM ERROR]", text),
+  }).then((mod) => {
+    // Without a seed every visit would replay the same random choices. An engine from the browser's cache
+    // can be older than this file and lack the export.
+    mod._wasm_seed_rng?.(...crypto.getRandomValues(new Int32Array(2)));
+    return mod;
   });
 }
 
@@ -4525,6 +4555,21 @@ function beginModelSearch(turnSide, strength) {
   return promise;
 }
 
+// Begin the move of a model player: straight from the policy head when its strength level says so, and
+// otherwise with a search. A policy move takes milliseconds, so it runs here on the main thread, and it
+// resolves in a new task so that a batch of them leaves the page responsive. Resolves like
+// beginModelSearch, and plays on the board the caller copied to boardPtr.
+function beginModelMove(turnSide, cfg) {
+  if (cfg.policyTemperature === null)
+    return beginModelSearch(turnSide, Math.max(0, cfg.sims ?? getDefaultModelSims()));
+  // An engine from the browser's cache can be older than this file and lack the export.
+  if (typeof Module._wasm_select_policy_move !== "function")
+    return Promise.reject(new Error("the engine has no policy move, so reload the page"));
+  const move = Module._wasm_select_policy_move(boardPtr, turnSide, cfg.policyTemperature);
+  if (move < 0) return Promise.reject(new Error("the engine refused a policy move"));
+  return new Promise((resolve) => setTimeout(resolve, 0, { status: SEARCH_OK, move }));
+}
+
 // PLAN §9.4: flip the cancel flag then AWAIT the in-flight search Promise (pool fully quiesced)
 // BEFORE any synchronous gState-mutating call — else deleting cnnNet under a live worker is a
 // use-after-free. The UAF invariant is pinned on Promise-resolution: when `activeSearch` resolves,
@@ -4532,13 +4577,15 @@ function beginModelSearch(turnSide, strength) {
 async function cancelAndQuiesceSearch() {
   heuristicChannel.cancel();
   modelChannel.cancel();
-  const search = activeSearch;
-  if (!search) return;
   // Invalidate any in-flight move BEFORE the await: if its coordinator publishes SEARCH_OK in the
   // microtask just before the cancel flag flips, its makeMoveForPlayer/playHeadlessGame continuation
   // (registered on this same promise, and it runs before our own await continuation) would otherwise
-  // apply that now-superseded move. Bumping the epoch here makes those continuations reject it.
+  // apply that now-superseded move. Bumping the epoch here makes those continuations reject it. The
+  // bump comes before the idle check because a policy move or a random heuristic move is pending
+  // without an activeSearch, and only the epoch stops it.
   searchCancelEpoch++;
+  const search = activeSearch;
+  if (!search) return;
   if (usingThreadedEngine && Module && typeof Module._wasm_cancel_search === "function") {
     Module._wasm_cancel_search();
   }
@@ -4656,10 +4703,22 @@ function selectHeuristicMoveSync(turnSide, ply) {
   return { move: Module._wasm_select_move_heuristic(boardPtr, turnSide, ply), counted: false };
 }
 
+// A random legal move on the global board, as the engine numbers moves (a column in Connect 4).
+function randomLegalMove(turnSide) {
+  const legal = isOthello() ? [...computeOthelloLegalMovesHeadless(board, width, height, turnSide)]
+    : [...(isConnect4() ? board.slice(0, width) : board).keys()].filter((i) => board[i] === 0);
+  return legal[Math.floor(Math.random() * legal.length)] ?? (isOthello() ? OTH_PASS_MOVE : -1);
+}
+
 // Resolves with { move, counted } or HEURISTIC_CANCELLED. When `counted` is true the caller must call
 // noteHeuristicMove(turnSide) if, and only if, it plays the move.
-function requestHeuristicMove(turnSide, ply) {
+function requestHeuristicMove(turnSide, cfg) {
   heuristicChannel.cancel();
+  if (Math.random() < cfg.randomShare) {
+    const move = randomLegalMove(turnSide);
+    return Promise.resolve({ move, counted: move >= 0 && !(isOthello() && move === OTH_PASS_MOVE) });
+  }
+  const ply = Math.max(1, cfg.ply ?? getDefaultHeuristicPly());
   const fallback = () => selectHeuristicMoveSync(turnSide, ply);
   if (!canUseHeuristicWorker()) return Promise.resolve(fallback());
   return heuristicChannel.request((id) => [{
@@ -4972,6 +5031,19 @@ function init() {
         updateGraphModeAvailability();
         updatePlayInfo();
         savePlayerConfigToStorage();
+        resumeGameAfterChange();
+      });
+    }
+
+    const levelSelect = panel.querySelector(".player-level");
+    if (levelSelect) {
+      levelSelect.addEventListener("change", () => {
+        if (!demoLevels) return;
+        pickedLevel = levelSelect.value;
+        applyLevel(player, pickedLevel);
+        try { localStorage.setItem(lsKey(kLevelKey), pickedLevel); } catch (e) { /* localStorage unavailable */ }
+        updatePlayerControls(player);
+        updatePlayInfo();
         resumeGameAfterChange();
       });
     }

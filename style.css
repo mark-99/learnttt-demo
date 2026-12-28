@@ -659,6 +659,7 @@ h1 {
 
 .controls-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; }
 .controls-files { display: grid; gap: 10px; margin-bottom: 14px; }
+body.demo .controls-files { display: none; }
 
 .control {
   display: grid;
@@ -725,7 +726,7 @@ h1 {
 
 .player-header small { color: var(--muted); font-weight: 400; }
 
-.model-params, .heuristic-params { display: contents; }
+.level-params, .model-params, .heuristic-params { display: contents; }
 
 .swap-sides-btn {
   grid-area: 1 / 2 / 3 / 3;
@@ -779,11 +780,12 @@ details { margin: 0; padding: 0; border: 0; }
 
 .app .demo-reduced { margin-top: 18px; padding: 0 12px; border-radius: 9px; background: var(--alert-field); }
 .app .demo-reduced > summary:not([role]) { padding: 8px 0; color: var(--alert); font-size: 0.875rem; }
+/* The warning is about the full search, which only the Strong level runs. */
+body:not(.plays-strong) .demo-reduced { display: none; }
 .demo-reduced p { margin: 0; padding-bottom: 10px; color: var(--ink); font-size: 0.875rem; }
 
 .error { margin-bottom: 10px; color: var(--alert); font-weight: 600; }
 
-details.advanced > .controls-files { margin: 0; }
 .model-details .meta-line { margin-bottom: 6px; font-size: 0.8rem; }
 .capabilities.cap-threaded { color: var(--accent); font-weight: 600; }
 

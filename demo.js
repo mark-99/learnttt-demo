@@ -4,16 +4,14 @@
 // it never forks play/render/load logic. In the dev app it self-gates OFF immediately (a small
 // same-origin cached fetch of this module, no behavior change). Under `?demo=1` it:
 //   1. fetches + validates demo/manifest.json, sorts games by `order`, injects a tab strip + `demo` body
-//      class, and wraps the dev-only file pickers in a collapsed <details class="advanced">;
+//      class, which also hides the file pickers (they belong to the Advanced view);
 //   2. on tab click (and once for the default / ?game= tab) loads the bundled model through the shared
 //      serializing load coordinator, cross-checks its game-type + board variant, applies the manifest
-//      matchup, and starts a new game;
-//   3. reconciles demo state when a manual Advanced load happens (learned via the coordinator's result
-//      subscription) — a load this controller did NOT initiate.
+//      matchup, and starts a new game.
 //
-// It couples to app.js only via window.__demo (loadModel / verifyModel / applyMatchup / onLoadResult /
-// getModelMeta / ready) — the tiny locked seam.
-import { simCount, reducedStrengthText, validateManifest, modelBasename } from "./demo-core.js";
+// It couples to app.js only via window.__demo (loadModel / verifyModel / applyMatchup / getModelMeta /
+// ready) — the tiny locked seam.
+import { simCount, levelSettings, reducedStrengthText, validateManifest, modelBasename } from "./demo-core.js";
 
 const params = new URLSearchParams(window.location.search);
 const DEMO = params.get("demo") === "1";
@@ -30,18 +28,9 @@ const MANIFEST_URL = new URL("demo/manifest.json", window.location.href);
 // work that happens outside a single loadModel() call.
 let selectSeq = 0;
 
-// The selectSeq value stamped when an Advanced file was picked (below). The Advanced-load reconciliation
-// (subscribeToLoads) only takes over the UI while this still equals selectSeq — i.e. no NEWER tab click or
-// Advanced pick has happened since. Without it, a slow Advanced load finishing AFTER a later tab click
-// would cancel that newer tab selection (the older action wrongly winning). -1 = no Advanced pick yet.
-let advancedSeq = -1;
-
-// The bundled game id whose net the engine currently holds, or null when the engine holds a NON-bundled
-// save (a custom Advanced load) or nothing valid. Set the moment a tab load's coordinator commit is
-// confirmed (selectGame), cleared on an Advanced/custom load or an engine invalidation. A pre-load-failure
-// reconcile uses this to identify the live net by IDENTITY, not by matching board variant alone — a custom
-// save can share a bundled game's gameType + dimensions + winLength and would otherwise be mislabeled as
-// the bundled tab.
+// The bundled game id whose net the engine currently holds, or null when it holds no fully configured net.
+// Set once a tab load is committed, verified and matched up (selectGame), and cleared on an engine
+// invalidation. A pre-load-failure reconcile uses it to identify the live net.
 let engineNetGameId = null;
 
 // Minimal controller state, also surfaced on window for the §9 render/play harness to await/inspect.
@@ -87,8 +76,6 @@ async function runDemo() {
   games = validateManifest(manifest); // throws a clear message on a malformed/short manifest (§5)
 
   buildTabStrip();
-  wrapAdvancedPickers();
-  subscribeToLoads();
 
   // Initial game: honor ?game=<id> if it names a real tab, else the first (lowest `order`) game.
   const wanted = params.get("game");
@@ -151,43 +138,6 @@ function buildTabStrip() {
   about.appendChild(noticeEl);
 
   for (const el of document.querySelectorAll("#modelDetails, .graph-panel, .transcript-panel")) el.open = false;
-}
-
-// Wrap the dev-only file pickers (Save file, Show-checkpoints, Sweep CSV — the whole .controls-files
-// block) in a collapsed <details class="advanced">. Presentation ONLY: the inputs keep their existing
-// app.js change handlers (moving a DOM node does not detach listeners), so the Advanced picker still
-// loads a hand-picked save, and its Save-file handler already routes through the shared coordinator
-// (Phase 2). Everything else about the pickers is untouched.
-function wrapAdvancedPickers() {
-  const controls = document.querySelector(".panel .controls-files");
-  if (!controls || !controls.parentNode) {
-    // The pickers keep their app.js handlers either way, so play still works — but surface the missing
-    // node instead of failing silently, since it means the expected HTML structure changed (§7).
-    console.warn("demo: `.panel .controls-files` not found — Advanced dev-tools disclosure not wrapped");
-    return;
-  }
-  const details = document.createElement("details");
-  details.className = "advanced";
-  const summary = document.createElement("summary");
-  summary.textContent = "Load your own save or sweep CSV";
-  details.appendChild(summary);
-  document.querySelector(".side-panel .meta").appendChild(details);
-  details.appendChild(controls); // move the pickers inside; listeners survive the move
-
-  // Cancel any in-flight tab selection the MOMENT the user commits to an Advanced file — synchronously, on
-  // the change event, BEFORE app.js's async coordinated load resolves. Without this, a tab whose model is
-  // still fetching when the user picks an Advanced file would (after its fetch resolves) enqueue its own
-  // loadModel AFTER the advanced coordinator request, mark the advanced load stale, and wrongly win —
-  // despite the Advanced pick being the LATER user action (§7). Bumping selectSeq makes the pending tab's
-  // post-fetch `mySeq !== selectSeq` guard abort it; the onLoadResult subscription then reconciles the UI.
-  const saveInput = document.getElementById("saveFile");
-  if (saveInput) {
-    saveInput.addEventListener("change", (e) => {
-      // Record the bumped seq so the Advanced-load reconciliation can tell whether a NEWER user action
-      // (tab click / another Advanced pick) has since superseded THIS pick — see subscribeToLoads.
-      if (e.target.files && e.target.files.length) advancedSeq = ++selectSeq;
-    });
-  }
 }
 
 // ---- Tab selection (load -> cross-check -> matchup) ----------------------------------------------
@@ -258,12 +208,12 @@ async function selectGame(game) {
     // resolves {stale:true} and we abort WITHOUT applying a matchup/reset (§7).
     const result = await api.loadModel(file);
     if (result && result.stale) {
-      // A stale result has two causes. (a) A NEWER controller selection (tab click / Advanced pick) bumped
+      // A stale result has two causes. (a) A NEWER controller selection (tab click) bumped
       // selectSeq — that selection owns the UI, so just abort. (b) loadSaveFile's OWN move-generation guard
       // tripped (an MvM autoplay tick / board click / New Game / player-setting flip during the fetch+zstd
       // decompress) with NO newer selectGame — then mySeq===selectSeq and NOTHING else settles this tab,
       // stranding it "Loading…". In demo mode EVERY coordinator-token supersession comes from a selectGame
-      // or Advanced pick (both bump selectSeq), so case (b) is ALWAYS loadSaveFile's pre-wasm-write guard —
+      // (which bumps selectSeq), so case (b) is ALWAYS loadSaveFile's pre-wasm-write guard —
       // the prior model is still live and play still valid, so keep it (modelLost:false) and re-derive the
       // highlighted tab from the engine rather than stranding the UI.
       if (mySeq !== selectSeq) return;
@@ -299,7 +249,7 @@ async function selectGame(game) {
     if (Number.isFinite(game.heuristicPly)) matchup.ply = game.heuristicPly;
     // Optional first-play urgency for the tab's net search; without it the engine plays q = 0.
     if (Number.isFinite(game.fpuReduction)) matchup.fpuReduction = game.fpuReduction;
-    if (game.neatMember) matchup.neatMember = game.neatMember; // NEAT champion-member pin (TTT)
+    matchup.levels = levelSettings(game);
     const applied = api.applyMatchup(matchup); // sets playerConfig, refreshes controls, starts a new game
     if (!applied || applied.ok !== true) {
       return failSelect(mySeq, "Could not apply the game matchup.", { modelLost: true });
@@ -309,10 +259,10 @@ async function selectGame(game) {
     // matchup applied). Earlier (at commit) is unsafe: a load that commits its net but is then superseded
     // at the `mySeq !== selectSeq` check above returns BEFORE verify/matchup, so recording its id at commit
     // would let a later pre-load-failure reconcile relight that tab for a net whose matchup (player config,
-    // sims, TTT champion pin) was never applied — describing a game the engine isn't actually set up for
+    // sims, strength level) was never applied — describing a game the engine isn't actually set up for
     // (finding #1). loadModel resolving through applyMatchup has no await, so mySeq===selectSeq still holds:
     // a superseded load never reaches here. reconcileActiveFromEngine then identifies the engine's net by
-    // IDENTITY (not variant alone), so a custom save sharing a bundled variant can't be mislabeled.
+    // IDENTITY, not by variant alone.
     engineNetGameId = game.id;
 
     // reviewer-flagged (redundant seq-check — applyMatchup is synchronous, so selectSeq cannot advance
@@ -360,55 +310,11 @@ function failSelect(mySeq, message, { modelLost = false } = {}) {
     // selectGame advances ?game= to the REQUESTED game before the load (so a threaded-heap fallback reload
     // re-reads the right tab). On a kept-current failure the engine still holds the previous model, so
     // re-point the URL at what is ACTUALLY live — otherwise a reload or shared link opens a different game
-    // than the board shows (finding #3). Only when we resolved a live bundled tab; a null (custom/none)
+    // than the board shows (finding #3). Only when we resolved a live bundled tab; a null (none)
     // live net has no tab id to name, so leave the URL untouched.
     if (liveId) updateGameParam(liveId);
   }
   setBlurb(message, { kind: "error" });
-}
-
-// ---- Advanced-load reconciliation (a load THIS controller did not initiate) ----------------------
-
-function subscribeToLoads() {
-  api.onLoadResult(({ source, result }) => {
-    // Tab loads are handled inline by selectGame (awaited). The ?save= URL autoload is skipped in demo
-    // mode. So the only loads to reconcile here are MANUAL Advanced-picker loads (§7 step 4).
-    if (source !== "advanced") return;
-    if (result && result.stale) return; // superseded advanced load — nothing to reconcile
-    // A NON-stale Advanced result means the coordinator TOUCHED the engine: it committed a CUSTOM (non-
-    // bundled) net, or a failure invalidated the loaded net. Either way the engine no longer holds the
-    // previously-known bundled net, so clear the identity marker NOW — BEFORE the supersession bail below.
-    // If a newer tab click has already superseded this reconcile and then fails pre-load, its reconcile
-    // must not relight a bundled tab for the custom net when their variants happen to coincide (finding
-    // #2). A later successful tab load re-sets engineNetGameId once its own matchup is applied.
-    engineNetGameId = null;
-    // Only reconcile the UI if THIS Advanced load is still the latest user action. A tab click (or another
-    // Advanced pick) after this load was initiated bumps selectSeq past advancedSeq; that newer selection
-    // owns the UI, so bailing here avoids the older Advanced load cancelling it (its own post-fetch
-    // `mySeq !== selectSeq` guard / coordinator ordering already lets the newer selection win).
-    if (selectSeq !== advancedSeq) return;
-    // The hand-picked net matches no tab: clear the active-tab marker + blurb. On a FAILURE the load may
-    // have wiped the prior model (wasm_load.cpp) and the coordinator already disabled play — leaving a
-    // tab "active" would falsely claim a model that is gone, so clear it in both cases.
-    // reviewer-flagged (#4 dead/no-op re-increment): this bump cancels NOTHING today — reaching here means
-    // selectSeq===advancedSeq, and no in-flight selectGame can hold mySeq===advancedSeq (advancedSeq came
-    // from the pick's own ++selectSeq, a distinct increment from any selectGame's ++selectSeq). KEPT as a
-    // defensive belt-and-suspenders bump (matching this file's guard-after-every-step style) so a future
-    // async step that DID leave a same-seq selection in flight would still be superseded here.
-    selectSeq++;
-    state.activeGameId = null;
-    state.loading = false;
-    markActiveTab(null);
-    if (result && result.ok === true) {
-      state.lastError = null;
-      state.lastSource = "advanced";
-      setBlurb("Loaded a hand-picked save via Advanced (no game tab).", { kind: "blurb" });
-    } else {
-      state.lastError = (result && result.error) || "Advanced load failed.";
-      state.lastSource = "advanced";
-      setBlurb(state.lastError, { kind: "error" });
-    }
-  });
 }
 
 // ---- Small DOM/state helpers ---------------------------------------------------------------------
@@ -452,12 +358,10 @@ function reconcileActiveFromEngine() {
   let meta = null;
   try { meta = typeof api?.getModelMeta === "function" ? api.getModelMeta() : null; } catch (e) { meta = null; }
   if (!meta || meta.loaded !== true) { state.activeGameId = null; return null; }
-  // Identify by IDENTITY, not variant alone. A custom Advanced save can share a bundled game's gameType +
-  // board dimensions (+ winLength); matching on those would mislabel it as the bundled tab. engineNetGameId
-  // is set ONLY when a tab load is FULLY configured (net committed + verified + matchup applied), and
-  // cleared to null on an Advanced/custom load or an engine invalidation — so a net that committed but was
-  // superseded before its matchup ran is NOT claimed here. Trust it, then cross-check that the engine's
-  // ACTUAL variant still matches that game (defense against a stale marker) before lighting the tab.
+  // Identify by IDENTITY, not variant alone. engineNetGameId is set ONLY when a tab load is FULLY
+  // configured (net committed + verified + matchup applied), and cleared to null on an engine invalidation,
+  // so a net that committed but was superseded before its matchup ran is NOT claimed here. Trust it, then
+  // cross-check that the engine's ACTUAL variant still matches that game before lighting the tab.
   const g = engineNetGameId ? games.find((x) => x.id === engineNetGameId) : null;
   const match = g &&
     g.gameType === meta.gameType &&

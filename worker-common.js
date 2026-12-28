@@ -12,6 +12,10 @@ function createEngineLoader(tag) {
       modulePromise = self.LearntttModule({
         print: (text) => console.log(`[WASM ${tag} worker]`, text),
         printErr: (text) => console.error(`[WASM ${tag} worker ERROR]`, text),
+      }).then((M) => {
+        // Without a seed every new worker would replay the same random choices.
+        M._wasm_seed_rng?.(...crypto.getRandomValues(new Int32Array(2)));
+        return M;
       });
     }
     return modulePromise;
