@@ -185,6 +185,7 @@ let autoPlay = {
   batchTotal: 0,
   batchPlayed: 0,
   score: { p1: 0, draws: 0, p2: 0 },
+  batchNames: ["Player 1", "Player 2"], // batchPlayerNames() when the batch started
 };
 
 // Whether UI Player 1's config plays board side 1 in the game on the board. Only a visual batch
@@ -1033,10 +1034,28 @@ function updatePlayerHeader(player) {
   const header = panel.querySelector(".player-header");
   if (!header) return;
   const side = liveSlot(player); // the swap maps slots to sides too
-  header.textContent = getGameConfig()?.sideLabels ? sideColorName(side) : `Player ${player}`;
-  header.append(Object.assign(document.createElement("small"), { textContent: side === 1 ? "first" : "second" }));
+  const hasColors = Boolean(getGameConfig()?.sideLabels);
+  // The players of a batch swap colours after each game, so there the header names the player and not the
+  // colour. A headless batch shows no game, so it has no colour to give.
+  const swapsColors = hasColors && (autoPlay.batchMode || !liveP1GoesFirst);
+  const showsGame = !autoPlay.batchMode || autoPlay.batchVisual;
+  header.textContent = hasColors && !swapsColors ? sideColorName(side) : `Player ${player}`;
+  const role = !swapsColors ? (side === 1 ? "first" : "second") : showsGame ? sideColorName(side) : "";
+  header.append(Object.assign(document.createElement("small"), { textContent: role }));
   header.title = `Player ${player}`;
-  header.dataset.side = String(side);
+  if (showsGame) header.dataset.side = String(side);
+  else delete header.dataset.side;
+}
+
+// What the batch score calls the two players: their types, with the strength when both are of one type,
+// or "Player 1" and "Player 2" when that is the same too.
+function batchPlayerNames() {
+  const strength = (cfg) => cfg.level ?? strengthText(cfg);
+  const name = { model: "Model", heuristic: "Heuristic" };
+  const [a, b] = [playerConfig[1], playerConfig[2]];
+  if (a.type !== b.type) return [name[a.type], name[b.type]];
+  if (strength(a) !== strength(b)) return [a, b].map((cfg) => `${name[cfg.type]} (${strength(cfg)})`);
+  return ["Player 1", "Player 2"];
 }
 
 function updatePlayInfo() {
@@ -2984,17 +3003,20 @@ function stepAutoPlay() {
 }
 
 function updateBatchDisplay() {
+  updatePlayerHeader(1);
+  updatePlayerHeader(2);
   if (!batchScoreEl) return;
   if (!autoPlay.batchMode && autoPlay.batchPlayed === 0) {
     batchScoreEl.textContent = "";
     return;
   }
   const { p1, draws, p2 } = autoPlay.score;
+  const [name1, name2] = autoPlay.batchNames;
   const total = p1 + draws + p2;
   const pct = total > 0 ? (n) => `${((n / total) * 100).toFixed(0)}%` : () => "";
   const progress = autoPlay.batchMode ? ` (${autoPlay.batchPlayed}/${autoPlay.batchTotal})` : "";
   batchScoreEl.textContent = total > 0
-    ? `P1: ${p1} (${pct(p1)}) / Draw: ${draws} (${pct(draws)}) / P2: ${p2} (${pct(p2)})${progress}`
+    ? `${name1}: ${p1} (${pct(p1)}) / Draw: ${draws} (${pct(draws)}) / ${name2}: ${p2} (${pct(p2)})${progress}`
     : "";
 }
 
@@ -3006,6 +3028,7 @@ function startBatch(numGames, visual) {
   autoPlay.batchTotal = numGames;
   autoPlay.batchPlayed = 0;
   autoPlay.score = { p1: 0, draws: 0, p2: 0 };
+  autoPlay.batchNames = batchPlayerNames();
   autoPlay.batchPrevDelay = autoPlay.delay;
   // Fresh batch transcript; the panel now tracks the batch instead of a live game.
   batchTranscripts = [];

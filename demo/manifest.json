@@ -63,13 +63,13 @@
           "policyTemperature": 2.25
         },
         "medium": {
-          "policyTemperature": 1.4
+          "policyTemperature": 1
         }
       },
       "heuristicLevels": {
         "easy": {
           "ply": 1,
-          "randomShare": 0.3
+          "randomShare": 0.6
         },
         "medium": {
           "ply": 2
@@ -105,16 +105,16 @@
       "heuristicPly": 10,
       "modelLevels": {
         "easy": {
-          "policyTemperature": 3.75
+          "policyTemperature": 3
         },
         "medium": {
-          "policyTemperature": 1.75
+          "policyTemperature": 1.2
         }
       },
       "heuristicLevels": {
         "easy": {
           "ply": 1,
-          "randomShare": 0.6
+          "randomShare": 0.8
         },
         "medium": {
           "ply": 1
@@ -160,7 +160,7 @@
       "heuristicLevels": {
         "easy": {
           "ply": 1,
-          "randomShare": 0.45
+          "randomShare": 0.55
         },
         "medium": {
           "ply": 1,
@@ -207,7 +207,8 @@
       },
       "heuristicLevels": {
         "easy": {
-          "ply": 1
+          "ply": 1,
+          "randomShare": 0.1
         },
         "medium": {
           "ply": 2
