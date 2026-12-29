@@ -249,7 +249,9 @@ async function selectGame(game) {
     if (Number.isFinite(game.heuristicPly)) matchup.ply = game.heuristicPly;
     // Optional first-play urgency for the tab's net search; without it the engine plays q = 0.
     if (Number.isFinite(game.fpuReduction)) matchup.fpuReduction = game.fpuReduction;
-    matchup.levels = levelSettings(game);
+    // Optional: how close a move's visits must be to the top move's for the net to play it in the opening.
+    if (Number.isFinite(game.openingVisitShare)) matchup.openingVisitShare = game.openingVisitShare;
+    matchup.levels = levelSettings(game, matchup.sims);
     const applied = api.applyMatchup(matchup); // sets playerConfig, refreshes controls, starts a new game
     if (!applied || applied.ok !== true) {
       return failSelect(mySeq, "Could not apply the game matchup.", { modelLost: true });

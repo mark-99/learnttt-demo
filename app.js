@@ -3406,7 +3406,7 @@ function transcriptHeader() {
   const rule = gcfg?.rulesLabel?.(winLength) || (isOthello() ? "disc majority" : `win ${winLength}`);
   const lines = [];
   lines.push(`# learnTTT game transcript`);
-  lines.push(`# Generated ${new Date().toLocaleString()}`);
+  lines.push(`# Generated ${new Date().toLocaleString()}, ${document.getElementById("buildStamp").textContent}`);
   lines.push(`Game: ${getGameName()} — ${width}x${height}, ${rule}`);
   const saveLine = transcriptSaveLine();
   if (saveLine) lines.push(`Save: ${currentSaveFileName || "(loaded save)"} • ${saveLine}`);
@@ -3682,7 +3682,7 @@ async function loadSaveFile(file) {
   if (gen !== moveGeneration) { Module._free(ptr); return { ok: false, stale: true }; }  // superseded during the final quiesce; drop the alloc
   // wasm_load_save replaces the page's engine state, so the worker's copy of the old save goes too.
   setModelWorkerSave(null);
-  searchFpuReduction = null; // the engine's load clears it
+  searchFpuReduction = searchOpeningShare = null; // the engine's load clears them
   let res = -1;
   try {
     if (typeof Module._wasm_load_save !== "function") throw new Error("WASM export missing: wasm_load_save");
@@ -4198,7 +4198,7 @@ function demoApplyMatchup(matchup) {
   loadGraphData();
   updateGraphModeAvailability();
   updatePlayInfo();
-  setSearchFpuReduction(m.fpuReduction);
+  setSearchOptions(m);
   resetBoard();  // fresh game under the applied matchup
   return { ok: true };
 }
@@ -4778,6 +4778,9 @@ let modelWorkerLoadedGen = -1; // the save generation posted to the running work
 // rule q = 0). A save load clears it in the engine, and demoApplyMatchup sets it again for the tab.
 // The model worker gets it with every search and reports the value it applied (modelWorkerFpu).
 let searchFpuReduction = null;
+// The manifest's `openingVisitShare`, which makes a net's first moves differ between games (null = the net
+// plays the search's own move throughout). It's cleared, set and sent like the first-play urgency.
+let searchOpeningShare = null;
 let modelWorkerFpu = null;
 
 const modelChannel = createWorkerChannel({
@@ -4799,13 +4802,15 @@ function setModelWorkerSave(bytes) {
   modelWorkerSave = bytes && modelChannel.usable ? { gen: ++modelSaveGenSeq, blob: new Blob([bytes]) } : null;
 }
 
-// Set the page engine's first-play urgency (a value >= 0, or anything else to clear it). The model
-// worker picks the value up with its next search.
-function setSearchFpuReduction(value) {
-  searchFpuReduction = Number.isFinite(value) && value >= 0 ? value : null;
-  if (typeof Module?._wasm_set_fpu_reduction === "function"
-      && Module._wasm_set_fpu_reduction(searchFpuReduction ?? -1) < 0)
-    console.warn("[model] first-play urgency not set: a search is in flight");
+// Set the page engine's first-play urgency and opening visit share from a matchup, where a missing field
+// clears the setting. The model worker picks both up with its next search. An engine from the browser's
+// cache can be older than this file and lack an export.
+function setSearchOptions({ fpuReduction, openingVisitShare }) {
+  searchFpuReduction = fpuReduction ?? null;
+  searchOpeningShare = openingVisitShare ?? null;
+  if (Module?._wasm_set_fpu_reduction?.(searchFpuReduction ?? -1) < 0
+      || Module?._wasm_set_opening_visit_share?.(searchOpeningShare ?? -1) < 0)
+    console.warn("[model] search options not set: a search is in flight");
 }
 
 function canUseModelWorker() {
@@ -4831,7 +4836,8 @@ function requestWorkerModelMove(turnSide, sims) {
       messages.push({ type: "load", gen: save.gen, save: save.blob });
       modelWorkerLoadedGen = save.gen;
     }
-    messages.push({ type: "search", id, gen: save.gen, board: snapshot, turn: turnSide, sims, fpu: searchFpuReduction });
+    messages.push({ type: "search", id, gen: save.gen, board: snapshot, turn: turnSide, sims,
+                    fpu: searchFpuReduction, openingShare: searchOpeningShare });
     return messages;
   }, () => selectModelMoveSync(turnSide, sims, snapshot));
 }
@@ -4939,7 +4945,10 @@ function init() {
     ready: demoReady,
     // Promise of {sha, builtAt, text} for the footer build stamp (null fields and "build unknown" when
     // web/build-stamp.json is missing). Never rejects.
-    buildStamp: loadBuildStamp(document.getElementById("buildStamp")),
+    buildStamp: loadBuildStamp(document.getElementById("buildStamp")).then((stamp) => {
+      updateTranscriptPanel(); // its header names the build
+      return stamp;
+    }),
     loadModel: (file) => runCoordinatedLoad(() => loadSaveFile(file), "tab"),
     onLoadResult: (cb) => { demoLoadSubscribers.add(cb); return () => demoLoadSubscribers.delete(cb); },
     getModelMeta: demoModelMeta,

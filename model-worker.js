@@ -8,8 +8,9 @@
 // save.
 //
 // Request:  { type: "load", gen, save: Blob }  (no reply; a failure is reported by the next search)
-//           { type: "search", id, gen, board: Int32Array, turn, sims, fpu }
-//           (fpu is the first-play urgency, null for the historical rule q = 0)
+//           { type: "search", id, gen, board: Int32Array, turn, sims, fpu, openingShare }
+//           (fpu is the first-play urgency, null for the historical rule q = 0, and openingShare is the
+//           opening visit share, null for none)
 // Response: { id, move, fpu } or { id, error }  (fpu = the value applied, -1 when clear)
 "use strict";
 
@@ -54,6 +55,7 @@ async function search(req) {
       throw new Error(loadError ? `save not loaded: ${loadError}` : `save generation ${req.gen} not loaded`);
     const M = await getModule();
     M._wasm_set_fpu_reduction(req.fpu ?? -1);
+    M._wasm_set_opening_visit_share?.(req.openingShare ?? -1);
     const move = M._wasm_select_move(copyBoard(M, req.board), req.turn, req.sims);
     self.postMessage({ id: req.id, move, fpu: M._wasm_get_fpu_reduction() });
   } catch (err) {

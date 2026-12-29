@@ -15,11 +15,12 @@ export function simCount(game, multiCore) {
 }
 
 // The strength levels the visitor picks from, by player type (docs/web-demo.md "Levels"). At Strong a model
-// searches with the game's full budget and the heuristic looks `heuristicPly` ahead. The levels below it
-// come from the manifest, where a model plays from its policy head at a temperature, and the heuristic
-// looks less far ahead or plays a share of random moves. `heuristic` is null for a game without one.
-export function levelSettings(game) {
-  const model = (level) => ({ policyTemperature: level?.policyTemperature ?? null });
+// searches with the game's full budget (`budget`, from simCount) and the heuristic looks `heuristicPly`
+// ahead. The levels below it come from the manifest, where a model runs a short search or plays from its
+// policy head at a temperature, and the heuristic looks less far ahead or plays a share of random moves.
+// `heuristic` is null for a game without one.
+export function levelSettings(game, budget) {
+  const model = (level) => ({ policyTemperature: level?.policyTemperature ?? null, sims: level?.sims ?? budget });
   const heuristic = (level) => ({ ply: level.ply, randomShare: level.randomShare ?? 0 });
   const { easy, medium } = game.modelLevels, h = game.heuristicLevels;
   return {
@@ -105,16 +106,24 @@ export function validateManifest(manifest) {
     if (g.heuristicPly != null && !isPosInt(g.heuristicPly)) {
       errs.push(`${where}: \`heuristicPly\`, when present, must be a positive integer`);
     }
-    // fpuReduction: optional first-play urgency for the tab's net search (app.js setSearchFpuReduction).
+    // fpuReduction: optional first-play urgency for the tab's net search (app.js setSearchOptions).
     if (g.fpuReduction != null && !(typeof g.fpuReduction === "number" && Number.isFinite(g.fpuReduction) && g.fpuReduction >= 0)) {
       errs.push(`${where}: \`fpuReduction\`, when present, must be a number >= 0`);
+    }
+    // openingVisitShare: optional, makes the net's first moves differ between games (docs/web-demo.md "Levels").
+    if (g.openingVisitShare != null && !(isPositive(g.openingVisitShare) && g.openingVisitShare <= 1)) {
+      errs.push(`${where}: \`openingVisitShare\`, when present, must be a number > 0 and at most 1`);
     }
     // modelLevels / heuristicLevels: the settings of the levels below Strong (levelSettings). Every game has
     // the first, and exactly the games with a `heuristicPly` have the second.
     for (const name of kManifestLevels) {
+      const { sims, policyTemperature: temperature } = g.modelLevels?.[name] ?? {};
+      if ((sims == null) === (temperature == null)) {
+        errs.push(`${where}: \`modelLevels.${name}\` must have \`sims\` or \`policyTemperature\`, and not both`);
+      }
+      if (sims != null && !isPosInt(sims)) errs.push(`${where}: \`modelLevels.${name}.sims\` must be a positive integer`);
       // The engine takes the temperature as a float, so it must stay finite and > 0 as one.
-      const temperature = g.modelLevels?.[name]?.policyTemperature;
-      if (!isPositive(temperature) || !isPositive(Math.fround(temperature))) {
+      if (temperature != null && !(isPositive(temperature) && isPositive(Math.fround(temperature)))) {
         errs.push(`${where}: \`modelLevels.${name}.policyTemperature\` must be a number > 0 that a float can hold`);
       }
       if (g.heuristicPly == null) continue;
