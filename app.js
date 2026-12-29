@@ -182,7 +182,7 @@ let statusHistory = [];
 // Auto-play state
 let autoPlay = {
   running: false,
-  delay: 500,
+  delay: Number(speedSlider?.defaultValue ?? 1000), // ms, the Delay slider's default in index.html
   timerId: null,
   batchMode: false,
   batchVisual: false,
@@ -395,20 +395,22 @@ function sideColorName(side) {
   return raw;
 }
 
+// The player of a board side in the status messages: "You" for the only human, else its colour and type,
+// as in "White (model)".
 function playerName(p) {
   if (isHumanSide(p) && soleHuman() !== null) return "You";
-  if (getGameConfig()?.sideLabels?.[p]) return sideColorName(p);
   const cfg = playerConfig[liveSlot(p)];
-  if (cfg.type === "model") {
-    return cfg.eloRank > 1 ? `Model #${cfg.eloRank}` : "Model";
-  }
-  if (cfg.type === "heuristic") return "Heuristic";
-  return `Player ${p}`;
+  const rank = cfg.type === "model" && cfg.eloRank > 1 ? ` #${cfg.eloRank}` : "";
+  return `${sideColorName(p)} (${cfg.type}${rank})`;
 }
 
 function winMessage(piece) {
   const name = playerName(piece);
-  return name === "You" ? "You win!" : `${name} wins!`;
+  return name === "You" ? "You win" : `${name} wins`;
+}
+function passMessage(piece) {
+  const name = playerName(piece);
+  return name === "You" ? "You pass." : `${name} passes.`;
 }
 
 // --- Game helpers ---
@@ -1728,7 +1730,6 @@ function updateBoardUI() {
 }
 
 // --- Othello helpers ---
-function othelloPieceName(piece) { return piece === 1 ? "Black" : "White"; }
 
 function countOthelloPieces(arr = board) {
   let black = 0, white = 0;
@@ -1875,7 +1876,7 @@ function resolveOthelloTurn(passNotice = "") {
     updateOthelloScore();
 
     if (othelloLegalMoves.size > 0) {
-      const base = turnMessage(turn), piece = othelloPieceName(turn);
+      const base = turnMessage(turn), piece = sideColorName(turn);
       const msg = base.includes(piece) ? base : `${base} (${piece})`;
       setStatus(notice ? `${notice} ${msg}` : msg);
       if (!autoPlay.batchMode) updateTranscriptPanel(); // capture any passes just added
@@ -1894,15 +1895,14 @@ function resolveOthelloTurn(passNotice = "") {
       if (black === white) {
         setStatus(`Draw. Black ${black} - White ${white}.`);
       } else {
-        const winner = black > white ? "Black" : "White";
-        setStatus(`${winner} wins ${black} - ${white}.`);
+        setStatus(`${winMessage(black > white ? 1 : 2)} ${Math.max(black, white)} - ${Math.min(black, white)}.`);
       }
       onGameOver();
       return;
     }
 
     moveHistory.push({ pass: true, piece: turn });
-    const passMsg = `${othelloPieceName(turn)} passes.`;
+    const passMsg = passMessage(turn);
     notice = notice ? `${notice} ${passMsg}` : passMsg;
     turn = opp;
   }
@@ -2191,7 +2191,7 @@ function finalizeMove(row, col, piece, thinkMs) {
     if (hexWinResult.winner !== 0) {
       gameOver = true;
       highlightCells(hexWinResult.path);
-      setStatus(winMessage(piece));
+      setStatus(`${winMessage(piece)}!`);
       onGameOver();
       return;
     }
@@ -2200,7 +2200,7 @@ function finalizeMove(row, col, piece, thinkMs) {
     if (winningLine.length >= winLength) {
       gameOver = true;
       highlightCells(winningLine);
-      setStatus(winMessage(piece));
+      setStatus(`${winMessage(piece)}!`);
       onGameOver();
       return;
     }
@@ -2356,7 +2356,7 @@ async function makeMoveForPlayer(player) {
       moveHistory.push({ pass: true, piece: turn, thinkMs });
       updateUndoState();
       turn = turn === 1 ? 2 : 1;
-      resolveOthelloTurn(`${othelloPieceName(passingPiece)} passes.`);
+      resolveOthelloTurn(passMessage(passingPiece));
       return;
     }
 
@@ -4059,7 +4059,7 @@ function restorePlayerConfigFromStorage() {
     }
 
     const delay = Number(localStorage.getItem(lsKey("learntttAutoDelay")));
-    if (delay >= 10 && delay <= 1000) autoPlay.delay = delay;
+    if (speedSlider && delay >= Number(speedSlider.min) && delay <= Number(speedSlider.max)) autoPlay.delay = delay;
   } catch (e) { /* localStorage unavailable */ }
 }
 
