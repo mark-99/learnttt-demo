@@ -167,6 +167,10 @@ let thinkingStart = 0;
 const kThinkingTimerDelayMs = 1000;
 const kThinkingTimerTickMs = 250;
 let thinkingTimerId = 0;
+// When the last computer move, or a new game's empty board, was shown, and how often a held move checks
+// whether it may be shown (holdForAutoPlayDelay).
+let lastShownAt = 0;
+const kHoldPollMs = 50;
 // Rolling history of recent status messages (newest last). Shown above the current status line so a
 // fast player's move doesn't instantly scroll the previous message away (persistent, not timer-wiped).
 // Four rows keep the last "moved (t)" line of both sides visible while the next side thinks.
@@ -542,11 +546,7 @@ function scheduleNextMove() {
 function scheduleAutoMove() {
   if (autoPlay.timerId) clearTimeout(autoPlay.timerId);
   const gen = moveGeneration;
-  // Minimum-time: subtract elapsed move time so the delay is a floor, not added on top.
-  // Note: thinkingStart is read but not consumed here — finishThinking resets it after
-  // computing the display timing (scheduleAutoMove runs before finishThinking in the call chain).
-  const elapsed = thinkingStart > 0 ? performance.now() - thinkingStart : 0;
-  const remaining = Math.max(0, autoPlay.delay - elapsed);
+  // The next player starts to think at once. holdForAutoPlayDelay applies the Delay slider to the result.
   autoPlay.timerId = setTimeout(async () => {
     autoPlay.timerId = null;
     if (gen !== moveGeneration || !autoPlay.running || gameOver) return;
@@ -592,7 +592,22 @@ function scheduleAutoMove() {
     if (autoPlay.running && !autoPlay.timerId && !gameOver && errorLine.textContent === errBefore &&
         gen === moveGeneration && isComputerVsComputer())
       scheduleAutoMove();
-  }, remaining);
+  }, 0);
+}
+
+// Hold a computed autoplay move until the Delay slider's time has passed since the last move was shown,
+// so the gap between two moves is the delay or the thinking time, whichever is longer. It reads the
+// slider while it waits, and a superseded move (`gen` is stale) returns early for the caller to drop.
+async function holdForAutoPlayDelay(gen) {
+  const heldFrom = performance.now();
+  const remaining = () => lastShownAt + autoPlay.delay - performance.now();
+  if (autoPlay.running && remaining() > 0) {
+    stopThinkingTimer();
+    while (gen === moveGeneration && remaining() > 0)
+      await new Promise((r) => setTimeout(r, Math.min(remaining(), kHoldPollMs)));
+    // The status line reports the thinking time without the hold.
+    if (thinkingStart > 0) thinkingStart += performance.now() - heldFrom;
+  }
 }
 
 function resumeGameAfterChange() {
@@ -668,7 +683,8 @@ function formatThinkTime(ms) {
 }
 
 function finishThinking(player) {
-  const elapsed = thinkingStart > 0 ? performance.now() - thinkingStart : 0;
+  if (thinkingStart === 0) return; // resetThinking dropped this move
+  const elapsed = performance.now() - thinkingStart;
   thinkingStart = 0;
   stopThinkingTimer();
   clearStatusBusy();
@@ -2020,6 +2036,7 @@ function resetBoard() {
   updatePlayerHeader(2);
   resetThinking();
   clearStatusHistory();
+  lastShownAt = performance.now();
   board = new Array(width * height).fill(0);
   turn = 1;
   gameOver = false;
@@ -2279,6 +2296,7 @@ async function makeMoveForPlayer(player) {
   // movePlayerTurn — while the turn-flip (`turn = turn===1?2:1`) must still read/write the global —
   // would leave an inconsistent split in the hot move-application path for no current benefit.
 
+  let counted = false; // a heuristic move that advances its side's opening count
   // The search time goes into the move's history entry, and the transcript shows it.
   const searchStart = performance.now();
   if (cfg.type === "heuristic") {
@@ -2295,7 +2313,7 @@ async function makeMoveForPlayer(player) {
     if (res === HEURISTIC_CANCELLED || searchCancelEpoch !== cancelEpoch || gen !== moveGeneration || gameOver)
       return;
     move = res.move;
-    if (res.counted) noteHeuristicMove(movePlayerTurn);
+    counted = res.counted;
   } else {
     let res;
     try {
@@ -2319,9 +2337,11 @@ async function makeMoveForPlayer(player) {
 
   const thinkMs = performance.now() - searchStart;
 
-  // A mutation between capture and here. Both branches above already re-checked this after their
-  // await, so this is a redundant no-op today, kept so every path shares one barrier.
-  if (gen !== moveGeneration || gameOver) return;
+  await holdForAutoPlayDelay(gen);
+  // A pause, a new game or a config change during the hold drops the move.
+  if (searchCancelEpoch !== cancelEpoch || gen !== moveGeneration || gameOver) return;
+  lastShownAt = performance.now();
+  if (counted) noteHeuristicMove(movePlayerTurn);
 
   // For Othello, move < 0 may indicate a pass — don't error out early
   if (move < 0 && !isOthello()) {
@@ -5196,7 +5216,6 @@ function init() {
       if (autoPlay.batchMode) autoPlay.batchPrevDelay = autoPlay.delay;
       speedLabel.textContent = `${autoPlay.delay}ms`;
       try { localStorage.setItem(lsKey("learntttAutoDelay"), String(autoPlay.delay)); } catch (e) {}
-      if (autoPlay.running && isComputerVsComputer() && !gameOver) scheduleAutoMove();
     });
   }
 
