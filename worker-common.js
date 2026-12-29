@@ -4,7 +4,8 @@
 
 const kInt32Bytes = 4;
 
-// Returns a function that instantiates the worker's single-thread engine once, on first use.
+// Returns a function that instantiates the worker's single-thread engine once, on first use, and then
+// posts { ready: true }, which stops the page's load timer (web/app.js createWorkerChannel).
 function createEngineLoader(tag) {
   let modulePromise = null;
   return () => {
@@ -15,6 +16,7 @@ function createEngineLoader(tag) {
       }).then((M) => {
         // Without a seed every new worker would replay the same random choices.
         M._wasm_seed_rng?.(...crypto.getRandomValues(new Int32Array(2)));
+        self.postMessage({ ready: true });
         return M;
       });
     }

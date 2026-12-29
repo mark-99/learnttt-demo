@@ -4640,22 +4640,28 @@ async function cancelAndQuiesceSearch() {
 // A dedicated Web Worker that runs one search job at a time, shared by the heuristic worker and the
 // model worker below. request(messages, fallback) ends any running job (resolving it with `cancelled`),
 // posts the messages built for the new job id, and resolves with mapReply(reply). cancel() ends the
-// running job the same way. If the worker can't start or reports an error, the channel logs a warning,
-// finishes the running job (if any) through `fallback` on the main thread and starts a fresh worker for
-// the next job. After kMaxWorkerFailures failures with no reply between them, it runs every later job
-// through `fallback` for the rest of the page's life. A fallback that throws rejects the job, so the caller's own
-// error handling runs. onNewWorker runs for each new worker, before its first message.
+// running job the same way. If the worker can't start, doesn't load its engine within
+// kWorkerLoadTimeoutMs or reports an error, the channel logs a warning, finishes the running job (if
+// any) through `fallback` on the main thread and starts a fresh worker for the next job. After
+// kMaxWorkerFailures failures with no reply between them, it runs every later job through `fallback`
+// for the rest of the page's life. A fallback that throws rejects the job, so the caller's own error
+// handling runs. onNewWorker runs for each new worker, before its first message.
 // reviewer-flagged (worker killed by the browser with no error event leaves the job pending), NOT
 // taken: no browser we test does that, and the next New Game, Undo or save load cancels the job.
 const kMaxWorkerFailures = 2;
+// The browser can wait minutes on a stalled download. The limit ends when the worker reports its engine
+// ready, so it never cuts a search short.
+const kWorkerLoadTimeoutMs = 10000;
 function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, onDisable }) {
   let worker = null;
+  let loadTimer = 0;
   let disabled = false;
   let failures = 0; // since the last reply
   let job = null; // { id, resolve, reject, fallback } for the job the worker is running
   let seq = 0;
 
   const stop = () => {
+    clearTimeout(loadTimer);
     if (worker) worker.terminate();
     worker = null;
   };
@@ -4677,6 +4683,7 @@ function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, on
     try {
       const w = new Worker(new URL(script, import.meta.url));
       w.onmessage = (e) => {
+        if (e.data.ready) { clearTimeout(loadTimer); return; }
         const j = job;
         if (!j || e.data.id !== j.id) return;
         if (e.data.error) { fail(e.data.error); return; }
@@ -4689,6 +4696,7 @@ function createWorkerChannel({ script, tag, cancelled, mapReply, onNewWorker, on
         fail(e.message || "worker error");
       };
       worker = w;
+      loadTimer = setTimeout(() => fail(`engine not loaded after ${kWorkerLoadTimeoutMs} ms`), kWorkerLoadTimeoutMs);
       onNewWorker?.();
     } catch (err) {
       fail(err);
