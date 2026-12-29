@@ -22,12 +22,13 @@
       },
       "sims": 100,
       "heuristicPly": null,
+      "openingVisitShare": 0.5,
       "modelLevels": {
         "easy": {
           "policyTemperature": 1.25
         },
         "medium": {
-          "policyTemperature": 0.5
+          "sims": 10
         }
       },
       "blurb": "A small AlphaZero-style net, trained by self-play only. Tic-Tac-Toe is solved, and at Strong this net plays it perfectly, so a draw is the best you can get.",
@@ -57,13 +58,14 @@
       },
       "sims": 6400,
       "simsThreaded": 12800,
-      "heuristicPly": 6,
+      "heuristicPly": 11,
+      "openingVisitShare": 0.5,
       "modelLevels": {
         "easy": {
           "policyTemperature": 2.25
         },
         "medium": {
-          "policyTemperature": 1
+          "sims": 100
         }
       },
       "heuristicLevels": {
@@ -72,7 +74,7 @@
           "randomShare": 0.6
         },
         "medium": {
-          "ply": 2
+          "ply": 9
         }
       },
       "blurb": "AlphaZero-lite Connect 4 CNN, trained by self-play only. At Strong, with its full search, it won all 1,000 test games when it moved first against a perfect solver. Connect 4 is a first-player win, so nobody can beat a perfect opponent when moving second.",
@@ -103,12 +105,13 @@
       "sims": 6400,
       "simsThreaded": 12800,
       "heuristicPly": 10,
+      "openingVisitShare": 0.5,
       "modelLevels": {
         "easy": {
           "policyTemperature": 3
         },
         "medium": {
-          "policyTemperature": 1.2
+          "sims": 400
         }
       },
       "heuristicLevels": {
@@ -117,7 +120,7 @@
           "randomShare": 0.8
         },
         "medium": {
-          "ply": 1
+          "ply": 7
         }
       },
       "blurb": "7x64 AlphaZero-lite Othello net: the ship-certified champion plus a second online generation (0.68 score vs Edax L10 at 12,800 sims; deployed by judgment on an inconclusive certification).",
@@ -149,12 +152,13 @@
       "sims": 3200,
       "simsThreaded": 6400,
       "heuristicPly": 2,
+      "openingVisitShare": 0.5,
       "modelLevels": {
         "easy": {
           "policyTemperature": 1.55
         },
         "medium": {
-          "policyTemperature": 1.15
+          "sims": 100
         }
       },
       "heuristicLevels": {
@@ -163,8 +167,7 @@
           "randomShare": 0.55
         },
         "medium": {
-          "ply": 1,
-          "randomShare": 0.3
+          "ply": 1
         }
       },
       "blurb": "AlphaZero-lite 7x64 CNN on tournament-standard 11x11 Hex, trained from scratch on the games of a smaller net and then online for two generations against itself and the MoHex engine. From opening positions it beats MoHex held to 1,024 simulations a move in 95% of games, where the previous net wins 11%.",
@@ -202,7 +205,7 @@
           "policyTemperature": 0.85
         },
         "medium": {
-          "policyTemperature": 0.67
+          "sims": 100
         }
       },
       "heuristicLevels": {
@@ -211,7 +214,7 @@
           "randomShare": 0.1
         },
         "medium": {
-          "ply": 2
+          "ply": 4
         }
       },
       "blurb": "AlphaZero-lite 7x64 CNN on 13x13 freestyle Gomoku (five in a row), trained from scratch on the games of a larger 8x96 net and then online for three generations, against itself and, in the first two, the Rapfi engine. Against Rapfi held to 4,096 nodes a move it scores 51% from opening positions, where the previous net scores 46%.",
