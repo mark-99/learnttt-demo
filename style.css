@@ -87,6 +87,7 @@ body[data-board="c4"] { --side1: #dc3d36; --side2: #f3c02c; }
 body[data-board="oth"] { --side1: #17181b; --side2: #fbf8f2; }
 body[data-board="hex"] { --side1: #d6423d; --side2: #3277cf; }
 body[data-board="gomoku"] { --side1: #17181b; --side2: #fbf8f2; }
+body[data-board="bg"] { --side1: #fbf8f2; --side2: #17181b; }
 
 body { min-height: 100vh; }
 
@@ -291,7 +292,8 @@ h1 {
 
 @media (max-width: 640px) {
   .board3d { height: min(100vw, 60vh); }
-  .board.hex + .board3d { height: 66vw; }
+  .board.hex + .board3d { height: 58vw; }
+  .board.bg + .board3d { height: 78vw; }
 }
 
 .board3d canvas {
@@ -474,7 +476,10 @@ h1 {
   50% { background: var(--white-disc); scale: 0.04 1.08; }
 }
 
-/* Legal-move dots and the last-move dot. */
+/* One SVG over the cells (buildOthelloDots), so the marks lie on the crossings of the lines. */
+.board.oth .oth-dots { position: absolute; inset: 0; width: 100%; height: 100%; fill: #0f3324; pointer-events: none; }
+
+/* Legal-move rings and the last-move dot. */
 .board.oth .cell::before {
   content: none;
   position: absolute;
@@ -483,7 +488,7 @@ h1 {
   border-radius: 50%;
 }
 
-.board.oth .cell.legal::before { content: ""; background: rgba(10, 34, 24, 0.5); }
+.board.oth .cell.legal::before { content: ""; inset: 35%; border: max(2px, 0.05em) solid #0f3324; }
 .board.oth .cell.last::before { content: ""; inset: 44%; background: var(--last-dot); }
 
 /* --- Gomoku: stones on the intersections of a wooden board --- */
@@ -491,7 +496,11 @@ h1 {
   container-type: inline-size;
   padding: 1.2%;
   border-radius: 10px;
-  background: repeating-linear-gradient(93deg, rgba(120, 74, 20, 0.07) 0 2px, transparent 2px 9px),
+  /* Lines at distances with no common factor, so that the grain doesn't look like a pattern. */
+  background: repeating-linear-gradient(90.4deg, rgba(120, 74, 20, 0.09) 0 1px, transparent 2px 11px),
+    repeating-linear-gradient(89.3deg, rgba(120, 74, 20, 0.08) 0 2px, transparent 4px 29px),
+    repeating-linear-gradient(90.9deg, rgba(120, 74, 20, 0.07) 0 5px, transparent 9px 67px),
+    repeating-linear-gradient(90deg, rgba(255, 232, 180, 0.1) 0 9px, transparent 16px 113px),
     linear-gradient(100deg, #e3bb74, #d8aa5c 55%, #e0b66c);
   box-shadow: inset 0 0 0 1px rgba(96, 58, 14, 0.35);
 }
@@ -598,6 +607,213 @@ h1 {
   background: var(--last-dot);
 }
 
+/* --- Backgammon: a walnut box with a maple surface. The board is 15 points wide and 12.4 high, and
+   backgammon.js places the checkers of its animations by the same numbers. --p is the width of one point. --- */
+.board.bg {
+  display: block;
+  aspect-ratio: 15 / 12.4;
+  container-type: inline-size;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #7a5230, #6a4528 55%, #74502f);
+}
+
+.board.bg > * { --p: calc(100cqw / 15); --bg-mark: #0d8f69; }
+
+.bg-surface {
+  position: absolute;
+  top: calc(0.45 * var(--p));
+  bottom: calc(0.45 * var(--p));
+  width: calc(6 * var(--p));
+  background: linear-gradient(100deg, #e5c08c, #dfb780 55%, #e4be89);
+  box-shadow: inset 0 0 calc(0.18 * var(--p)) rgba(60, 32, 8, 0.55);
+}
+
+.bg-left { left: calc(0.25 * var(--p)); }
+.bg-right { left: calc(7.5 * var(--p)); }
+
+/* Every location is a button that fills its half of the column, so the whole column takes a click. */
+.board.bg .cell {
+  all: unset;
+  position: absolute;
+  box-sizing: border-box;
+  width: calc(1 * var(--p));
+  height: calc(5.75 * var(--p));
+  cursor: default;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board.bg .bg-bottom { bottom: calc(0.45 * var(--p)); }
+.board.bg .bg-top { top: calc(0.45 * var(--p)); }
+.board.bg .bg-bar { left: calc(6.25 * var(--p)); width: calc(1.25 * var(--p)); background: #80592f; }
+.board.bg .bg-tray { left: calc(13.5 * var(--p)); width: calc(1.25 * var(--p)); background: #4c3120; box-shadow: inset 0 0 calc(0.2 * var(--p)) rgba(0, 0, 0, 0.6); }
+.board.bg .bg-tray.bg-top { border-bottom: calc(0.08 * var(--p)) solid #74502f; }
+.board.bg .bg-tray.bg-bottom { border-top: calc(0.08 * var(--p)) solid #74502f; }
+.board.bg .cell[data-mark]:not([data-mark=""]) { cursor: pointer; }
+.board.bg .cell:focus-visible { outline: 2px dashed #0b2a24; outline-offset: -1px; z-index: 4; }
+
+.bg-point::before {
+  content: "";
+  position: absolute;
+  inset: 0 3%;
+  height: calc(5 * var(--p));
+  background: #b27b49;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.bg-point.bg-bottom::before { top: auto; bottom: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.bg-point:nth-child(odd)::before { background: #446f6a; }
+
+/* The point numbers of the side at the bottom, on the frame. A phone has no room for them. */
+.bg-point::after {
+  content: attr(data-point);
+  position: absolute;
+  top: calc(-0.45 * var(--p));
+  width: 100%;
+  color: #ecd3ae;
+  font-size: calc(0.27 * var(--p));
+  font-weight: 600;
+  line-height: calc(0.45 * var(--p));
+  text-align: center;
+}
+
+.bg-point.bg-bottom::after { top: auto; bottom: calc(-0.45 * var(--p)); }
+@container (max-width: 480px) { .bg-point::after { content: none; } }
+
+/* --slot counts the checkers from the edge of the board. */
+.bg-checker, .bg-target, .bg-vacated {
+  --d: calc(0.9 * var(--p));
+  position: absolute;
+  left: calc(50% - var(--d) / 2);
+  box-sizing: border-box;
+  width: var(--d);
+  height: var(--d);
+  border-radius: 50%;
+}
+
+.bg-top > :is(.bg-checker, .bg-target, .bg-vacated) { top: calc((0.025 + 0.95 * var(--slot)) * var(--p)); }
+.bg-bottom > :is(.bg-checker, .bg-target, .bg-vacated) { bottom: calc((0.025 + 0.95 * var(--slot)) * var(--p)); }
+
+/* Besides its colour a black checker has a turned ring. */
+.bg-checker {
+  display: grid;
+  place-items: center;
+  font-size: calc(0.44 * var(--p));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-checker[data-side="1"] {
+  background: radial-gradient(circle at 34% 28%, #ffffff, #f6f2ea 45%, #d6cfc3);
+  box-shadow: inset 0 0 0 calc(0.03 * var(--p)) #8f8270, 0 calc(0.04 * var(--p)) calc(0.1 * var(--p)) rgba(40, 20, 0, 0.55);
+  color: #17181b;
+}
+
+.bg-checker[data-side="2"] {
+  background: radial-gradient(circle closest-side, transparent 58%, rgba(255, 255, 255, 0.28) 61% 66%, transparent 69%),
+    radial-gradient(circle at 34% 28%, #54575e, #26282c 42%, #121316);
+  box-shadow: inset 0 0 0 calc(0.03 * var(--p)) #55585e, 0 calc(0.04 * var(--p)) calc(0.1 * var(--p)) rgba(40, 20, 0, 0.55);
+  color: #fbf8f2;
+}
+
+/* A dot on the checkers that the last turn moved, and a faint ring where they came from. */
+.bg-moved::before {
+  content: "";
+  position: absolute;
+  inset: 40%;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.bg-moved:not(:empty)::before { inset: 8% 42% auto; height: 16%; }
+.bg-vacated { border: calc(0.04 * var(--p)) dashed rgba(40, 20, 0, 0.5); }
+
+/* Green marks what a person can press, as on the rest of the page. */
+.cell[data-mark="movable"] > .bg-first, .cell[data-mark="selected"] > .bg-first { outline: calc(0.07 * var(--p)) solid var(--bg-mark); outline-offset: calc(-0.02 * var(--p)); }
+.board.bg .cell[data-mark="selected"] { z-index: 1; }
+.cell[data-mark="selected"] > .bg-first { scale: 1.1; outline-width: calc(0.1 * var(--p)); box-shadow: 0 0 0 calc(0.16 * var(--p)) #eafff7, 0 calc(0.12 * var(--p)) calc(0.24 * var(--p)) rgba(40, 20, 0, 0.7); }
+.bg-target { z-index: 2; border: calc(0.1 * var(--p)) solid var(--bg-mark); background: rgba(234, 255, 247, 0.55); box-shadow: 0 0 0 calc(0.04 * var(--p)) #eafff7; }
+.bg-target.bg-hit { background: transparent; }
+.board.bg .bg-tray[data-mark="target"] { outline: calc(0.1 * var(--p)) solid #72e1ba; outline-offset: calc(-0.1 * var(--p)); }
+
+/* In a tray the checkers stand on their edge. */
+.bg-tray > .bg-checker {
+  left: 8%;
+  width: 84%;
+  height: calc(0.3 * var(--p));
+  border-radius: calc(0.06 * var(--p));
+  box-shadow: inset 0 calc(-0.05 * var(--p)) 0 rgba(0, 0, 0, 0.28), 0 1px 1px rgba(0, 0, 0, 0.5);
+}
+
+.bg-tray.bg-top > .bg-checker { top: calc((0.015 + 0.33 * var(--slot)) * var(--p)); }
+.bg-tray.bg-bottom > .bg-checker { bottom: calc((0.015 + 0.33 * var(--slot)) * var(--p)); }
+.bg-tray > .bg-checker[data-side="1"] { background: #f3eee4; }
+.bg-tray > .bg-checker[data-side="2"] { background: #2c2e33; box-shadow: inset 0 0 0 1px #5b5e66, 0 1px 1px rgba(0, 0, 0, 0.5); }
+
+.bg-tray-count {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  color: #fbf8f2;
+  font-size: calc(0.46 * var(--p));
+  font-weight: 700;
+  line-height: calc(0.66 * var(--p));
+  text-align: center;
+}
+
+.bg-top > .bg-tray-count { bottom: 0; }
+.bg-bottom > .bg-tray-count { top: 0; }
+
+/* The animated checker passes over the rest of the board. */
+.board.bg .bg-moving { z-index: 5; }
+
+.bg-dice {
+  position: absolute;
+  top: calc(5.65 * var(--p));
+  left: calc(7.5 * var(--p));
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  gap: calc(0.24 * var(--p));
+  width: calc(6 * var(--p));
+  pointer-events: none;
+}
+
+.bg-dice.bg-far { left: calc(0.25 * var(--p)); }
+
+/* The pips are background layers on a three by three grid. In the opening roll each side throws one die. */
+.bg-die {
+  --pip: radial-gradient(circle closest-side, #17181b 84%, transparent);
+  box-sizing: border-box;
+  width: calc(1.1 * var(--p));
+  height: calc(1.1 * var(--p));
+  padding: calc(0.17 * var(--p));
+  border-radius: calc(0.2 * var(--p));
+  background: no-repeat content-box #fbf8f2;
+  background-clip: border-box;
+  background-size: 32% 32%;
+  box-shadow: inset 0 0 0 calc(0.03 * var(--p)) #8f8270, 0 calc(0.05 * var(--p)) calc(0.12 * var(--p)) rgba(40, 20, 0, 0.6);
+}
+
+.bg-die[data-side="2"] { --pip: radial-gradient(circle closest-side, #fbf8f2 84%, transparent); background-color: #1b1c20; box-shadow: inset 0 0 0 calc(0.03 * var(--p)) #55585e, 0 calc(0.05 * var(--p)) calc(0.12 * var(--p)) rgba(40, 20, 0, 0.6); }
+.bg-die[data-face="1"] { background-image: var(--pip); background-position: 50% 50%; }
+.bg-die[data-face="2"] { background-image: var(--pip), var(--pip); background-position: 0 0, 100% 100%; }
+.bg-die[data-face="3"] { background-image: var(--pip), var(--pip), var(--pip); background-position: 0 0, 50% 50%, 100% 100%; }
+.bg-die[data-face="4"] { background-image: var(--pip), var(--pip), var(--pip), var(--pip); background-position: 0 0, 100% 0, 0 100%, 100% 100%; }
+.bg-die[data-face="5"] { background-image: var(--pip), var(--pip), var(--pip), var(--pip), var(--pip); background-position: 0 0, 100% 0, 50% 50%, 0 100%, 100% 100%; }
+.bg-die[data-face="6"] { background-image: var(--pip), var(--pip), var(--pip), var(--pip), var(--pip), var(--pip); background-position: 0 0, 100% 0, 0 50%, 100% 50%, 0 100%, 100% 100%; }
+.bg-die[data-used="true"] { opacity: 0.38; box-shadow: none; }
+.bg-die.bg-rolled { animation: rollDie 0.22s ease-out; }
+
+@keyframes rollDie {
+  from { opacity: 0; rotate: -100deg; scale: 1.25; }
+}
+
+/* Backgammon's own button comes first, then Undo, and a new game is the second choice. */
+#turnButton { min-width: 9.5em; }
+body[data-board="bg"] :is(#newGame, .controls-actions .toggle) { order: 1; }
+
 /* Hover previews, only for a pointer that can hover and only where a move is possible. */
 @media (hover: hover) {
   .board.ttt:not([data-preview="0"]) .cell:not(.p1, .p2):hover { background: #edcda0; }
@@ -645,19 +861,20 @@ h1 {
   white-space: nowrap;
 }
 
-.app button.secondary {
+.app button.secondary, body[data-board="bg"] #newGame {
   --pico-background-color: transparent;
   --pico-border-color: var(--control-line);
   --pico-color: var(--ink);
 }
 
-.app button.secondary:is(:hover, :focus-visible):not(:disabled) {
+.app button.secondary:is(:hover, :focus-visible):not(:disabled), body[data-board="bg"] #newGame:is(:hover, :focus-visible):not(:disabled) {
   --pico-background-color: var(--field);
   --pico-border-color: var(--muted);
   --pico-color: var(--ink);
 }
 
 .controls-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; }
+#concede { min-width: 6.5rem; }  /* its label changes for the second click, and the buttons must stay in place */
 .controls-files { display: grid; gap: 10px; margin-bottom: 14px; }
 body.demo .controls-files { display: none; }
 
@@ -883,6 +1100,8 @@ body:not(.plays-strong) .demo-reduced { display: none; }
   .demo-tab { padding: 7px 12px 7px 9px; font-size: 0.9rem; }
   .layout { margin-top: 12px; }
   .graph-mode { grid-template-columns: auto 1fr; }
+  .board-stage:has(.board.bg) { width: auto; max-width: none; margin: 0 -12px; }  /* the points need the page's whole width */
+  .board.bg { border-radius: 0; }
 }
 
 /* Set by the "Animate moves" checkbox (app.js initMotion). */

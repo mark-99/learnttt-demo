@@ -9,6 +9,8 @@ import {
   SEARCH_FATAL,
 } from "./engine-select.js";
 import { loadBuildStamp } from "./build-stamp.js";
+import { createBackgammon } from "./backgammon.js";
+import { concessionPoints, frameOf, pointsWon, positionText, winName } from "./backgammon-core.js";
 
 let ModulePromise = null;
 let Module = null;
@@ -79,6 +81,8 @@ const saveInput = document.getElementById("saveFile");
 const showCheckpointsToggle = document.getElementById("showCheckpoints");
 const newGameButton = document.getElementById("newGame");
 const undoButton = document.getElementById("undoMove");
+const concedeButton = document.getElementById("concede");
+const turnButton = document.getElementById("turnButton");
 const gameInfo = document.getElementById("gameInfo");
 const modelInfo = document.getElementById("modelInfo");
 const trainingParamsEl = document.getElementById("trainingParams");
@@ -128,6 +132,7 @@ let boardSize = 0;
 let loaded = false;
 let turn = 1;
 let gameOver = false;
+let concededBy = 0;  // the side that conceded the finished game, or 0
 let winningCells = [];
 let moveHistory = [];
 let sweepData = null;
@@ -189,6 +194,7 @@ let autoPlay = {
   batchTotal: 0,
   batchPlayed: 0,
   score: { p1: 0, draws: 0, p2: 0 },
+  points: { p1: 0, p2: 0 }, // backgammon counts points too
   batchNames: ["Player 1", "Player 2"], // batchPlayerNames() when the batch started
 };
 
@@ -243,6 +249,7 @@ let GAME_C4 = 2;
 let GAME_OTH = 3;
 let GAME_HEX = 4;
 let GAME_GOMOKU = 5;
+const GAME_BG = 6;
 let OTH_PASS_MOVE = 64;
 
 function refreshWasmConstants() {
@@ -286,6 +293,8 @@ const GOMOKU_SIMS_OPTIONS = [0, 50, 100, 200, 400, 800, 1600, 3200, 6400, 12800,
 // Version 4 = clear stale stored sims again after fixing setSelectNumericOptions (it used to PRESERVE
 // a stale dropdown value over the restored/default sims, so a pre-load 25600 / v2's 12800 stuck).
 const SIMS_DEFAULTS_VERSION = 4;
+// A backgammon search is for one checker move, and it runs on one core.
+const BG_SIMS_OPTIONS = [0, 50, 100, 200, 400, 800, 1600];
 const HEURISTIC_PLY_OPTIONS = [1, 2, 3, 4, 5, 6];
 // Gomoku stops at ply 5. In the browser a ply 6 move took a median 40 s and up to about 7 minutes.
 const GOMOKU_HEURISTIC_PLY_OPTIONS = [1, 2, 3, 4, 5];
@@ -365,6 +374,17 @@ function buildGameConfig() {
       supportsHeuristic: true,
       supportsBestVsHeuristic: true,
     },
+    [GAME_BG]: {
+      name: "Backgammon",
+      simsOptions: BG_SIMS_OPTIONS,
+      defaultSims: 400,
+      cssClass: "bg",
+      sideLabels: { 1: "White", 2: "Black" },
+      rulesLabel: () => "single, gammon and backgammon, no doubling cube",
+      boardLabel: "24 points",
+      supportsHeuristic: false,
+      supportsBestVsHeuristic: false,
+    },
   };
 }
 let GAME_CONFIG = buildGameConfig();
@@ -421,6 +441,8 @@ function isTicTacToe() { return gameType === GAME_TTT; }
 function isConnect4() { return gameType === GAME_C4; }
 function isHex() { return gameType === GAME_HEX; }
 function isGomoku() { return gameType === GAME_GOMOKU; }
+function isBackgammon() { return gameType === GAME_BG; }
+function boardSizeText() { return getGameConfig()?.boardLabel ?? `${width}x${height}`; }
 function canUseBestVsHeuristic() { return getGameConfig()?.supportsBestVsHeuristic ?? false; }
 function canUseHeuristicOpponent() { return getGameConfig()?.supportsHeuristic ?? false; }
 // A CNN save IS fixed-topology (it uses cnnNet, not a NEAT population), so classify it as such GLOBALLY
@@ -520,9 +542,11 @@ function turnMessage(p) {
 }
 
 // Othello's turn line comes from resolveOthelloTurn, which adds any pass notice, so this leaves it alone.
+// In backgammon the module asks a person for the roll or the move, and it settles who starts.
 function scheduleNextMove() {
+  const waitsForPerson = isBackgammon() && !gameOver && backgammon.resume();
   syncTurnState();
-  if (gameOver) return;
+  if (gameOver || waitsForPerson) return;
   if (isHumanSide(turn)) {
     if (!isOthello()) setStatus(turnMessage(turn));
     return;
@@ -661,7 +685,8 @@ function setGameInfo(msg) { gameInfo.textContent = msg; }
 function setModelInfo(msg) { modelInfo.textContent = msg; }
 function setGraphStats(msg) { if (graphStats) graphStats.textContent = msg || ""; }
 function showThinking(player) {
-  pushStatusHistory(statusLine.textContent);  // move the outgoing state (e.g. "Black's turn") into the trail
+  // Move the outgoing state (e.g. "Black's turn") into the trail. A backgammon turn says more than its prompt.
+  pushStatusHistory(isBackgammon() ? lastBackgammonTurnText() : statusLine.textContent);
   const label = `${playerName(player)} thinking...`;
   setStatusBusy(label);
   thinkingStart = performance.now();
@@ -691,9 +716,9 @@ function finishThinking(player) {
   stopThinkingTimer();
   clearStatusBusy();
   if (gameOver || errorLine.textContent) return;
-  const msg = `${playerName(player)} moved (${formatThinkTime(elapsed)})`;
   // The timing goes in the history trail, and the line above the board keeps naming the side to move.
-  pushStatusHistory(msg);
+  if (isBackgammon()) { pushStatusHistory(lastBackgammonTurnText()); return; }
+  pushStatusHistory(`${playerName(player)} moved (${formatThinkTime(elapsed)})`);
   if (!isOthello()) setStatus(turnMessage(turn));
 }
 
@@ -758,6 +783,7 @@ function syncTurnState() {
   statusLine.dataset.side = String(!loaded ? 0 : gameOver ? winnerSide() : turn);
   statusLine.classList.toggle("status-over", loaded && gameOver);
   updateLandingCell();
+  updateConcedeButton();
 }
 
 // Mark the latest placement (skipping passes) and, when it is new, the pieces to animate. An undo moves
@@ -834,6 +860,7 @@ function enterNoSaveState(msg) {
   if (newGameButton) newGameButton.disabled = true;
   if (undoButton) undoButton.disabled = true;
   if (swapSidesBtn) swapSidesBtn.disabled = true;
+  if (isBackgammon()) backgammon.suspend();
   setError(msg || "Load failed.");
   setStatus("Load failed — load a valid save file.");
   syncTurnState();
@@ -1058,7 +1085,9 @@ function updatePlayerHeader(player) {
   const swapsColors = hasColors && (autoPlay.batchMode || !liveP1GoesFirst);
   const showsGame = !autoPlay.batchMode || autoPlay.batchVisual;
   header.textContent = hasColors && !swapsColors ? sideColorName(side) : `Player ${player}`;
-  const role = !swapsColors ? (side === 1 ? "first" : "second") : showsGame ? sideColorName(side) : "";
+  // In backgammon the dice decide who moves first.
+  const order = isBackgammon() ? "" : side === 1 ? "first" : "second";
+  const role = !swapsColors ? order : showsGame ? sideColorName(side) : "";
   header.append(Object.assign(document.createElement("small"), { textContent: role }));
   header.title = `Player ${player}`;
   if (showsGame) header.dataset.side = String(side);
@@ -1102,7 +1131,7 @@ function setControlsDisabledDuringPlay(disabled) {
     el.disabled = disabled;
   });
   if (newGameButton) newGameButton.disabled = disabled;
-  if (undoButton) undoButton.disabled = disabled;
+  if (undoButton) undoButton.disabled = disabled || !canUndo();
   if (swapSidesBtn) swapSidesBtn.disabled = disabled;
   if (saveInput) saveInput.disabled = disabled;
   if (sweepFileInput) sweepFileInput.disabled = disabled;
@@ -1458,7 +1487,7 @@ function refreshModelSummary(file) {
     const fileTime = file?.lastModified ? new Date(file.lastModified) : null;
     const timeLabel = fileTime ? fileTime.toLocaleString() : "unknown time";
     const rulesLabel = getGameConfig()?.rulesLabel?.(winLength) || (isOthello() ? "disc majority" : `win ${winLength}`);
-    setGameInfo(`${label} \u2022 ${width}x${height} \u2022 ${rulesLabel} \u2022 saved ${timeLabel}`);
+    setGameInfo(`${label} \u2022 ${boardSizeText()} \u2022 ${rulesLabel} \u2022 saved ${timeLabel}`);
 
     const cyclesLabel = fmtCycles(cycles);
     const modeLabel = trainingMode ? ` \u2022 mode: ${trainingMode}` : "";
@@ -1637,6 +1666,14 @@ function buildGomokuGridLines(width, height) {
   return svg;
 }
 
+// The four marked crossings of an Othello board.
+function buildOthelloDots(width, height) {
+  const svg = svgElement("svg", { class: "oth-dots", viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+  for (const cy of [2, height - 2])
+    for (const cx of [2, width - 2]) svg.appendChild(svgElement("circle", { cx, cy, r: 0.07 }));
+  return svg;
+}
+
 // The marked points (hoshi) of a Gomoku board.
 function gomokuStarPoints() {
   if (Math.min(width, height) < 9) return new Set();
@@ -1683,6 +1720,17 @@ function buildBoardGrid() {
   // board3d.js reads the game and the size from here.
   Object.assign(boardEl.dataset, { game: cssClass, cols: width, rows: height });
   document.body.dataset.board = cssClass;
+  turnButton.hidden = true;  // backgammon.js shows it
+  if (isBackgammon()) {
+    // backgammon.js builds its own board.
+    boardStageEl.style.setProperty("--board-aspect", String(kBackgammonAspect));
+    boardEl.className = `board ${cssClass}`;
+    boardEl.style.gridTemplateColumns = boardEl.style.gridTemplateRows = "";
+    cells = [];
+    backgammon.reset();
+    syncTurnState();
+    return;
+  }
   boardStageEl.style.setProperty("--board-aspect", String(w / h));
   boardEl.className = `board ${cssClass}`;
   boardEl.style.gridTemplateColumns = hex ? "" : `repeat(${width}, minmax(0, 1fr))`;
@@ -1712,6 +1760,7 @@ function buildBoardGrid() {
   }
   if (isGomoku()) boardEl.appendChild(buildGomokuGridLines(width, height));
   boardEl.append(...cells);
+  if (isOthello()) boardEl.appendChild(buildOthelloDots(width, height));
   syncTurnState();
 }
 
@@ -1975,8 +2024,9 @@ function hasWebGl() {
   return gl !== null;
 }
 
+// Returns a function that gives the 3D view, or null while the page has none.
 function initBoardView() {
-  if (!viewSwitchEl || !board3dEl) return;
+  if (!viewSwitchEl || !board3dEl) return () => null;
   const buttons = [...viewSwitchEl.querySelectorAll("button")];
   let view3d = null;
   let requested = "2d";
@@ -2026,6 +2076,7 @@ function initBoardView() {
     show("3d");  // so the 2D board doesn't flash up while the 3D code downloads
     select("3d");
   }
+  return () => view3d;
 }
 
 // --- Board reset ---
@@ -2040,6 +2091,7 @@ function resetBoard() {
   board = new Array(width * height).fill(0);
   turn = 1;
   gameOver = false;
+  concededBy = 0;
   moveHistory = [];
   othelloIllegalMoveFallbacks = 0;
   // Reset heuristic opening temperature move counters for new game
@@ -2112,10 +2164,12 @@ function isDraw() { return board.every((cell) => cell !== 0); }
 
 // The side that won the finished game: 1, 2, or 0 for a draw.
 function winnerSide() {
+  if (concededBy) return 3 - concededBy;
   if (isOthello()) {
     const { black, white } = countOthelloPieces();
     return othelloWinnerFromCounts(black, white);
   }
+  if (isBackgammon()) return gameOver ? moveHistory.at(-1).piece : 0;
   // Only count as a win if there's a winning line (not a draw)
   const last = moveHistory.at(-1);
   return last && !last.pass && winningCells.length > 0 ? last.piece : 0;
@@ -2126,7 +2180,7 @@ function onGameOver() {
   // Visual batch mode: tally result and advance to next game
   if (autoPlay.batchMode && autoPlay.batchVisual) {
     const winner = winnerSide();
-    tallyResult({ winner }, liveP1GoesFirst);
+    tallyResult({ winner, finalBoard: board }, liveP1GoesFirst);
     recordBatchGame({ moves: moveHistory.slice(), finalBoard: board.slice(), winner }, liveP1GoesFirst);
     autoPlay.batchPlayed++;
     updateBatchDisplay();
@@ -2227,12 +2281,17 @@ function findDropRow(col) {
   return -1;
 }
 
+// Interacting with the live board exits batch view; render so the panel matches
+// state (otherwise copy/download could differ from what's shown).
+function leaveBatchView() {
+  if (viewingBatch) { viewingBatch = false; updateTranscriptPanel(); }
+}
+
 function handleBoardClick(event) {
   if (!loaded || gameOver || !isHumanSide(turn)) return;
   if (autoPlay.batchMode) return;
-  // Interacting with the live board exits batch view; render so the panel matches
-  // state (otherwise copy/download could differ from what's shown).
-  if (viewingBatch) { viewingBatch = false; updateTranscriptPanel(); }
+  if (isBackgammon()) { backgammon.click(event); return; }
+  leaveBatchView();
   const cell = event.target.closest(".cell");
   if (!cell) return;
 
@@ -2264,6 +2323,11 @@ function handleBoardClick(event) {
 
 // --- Computer move ---
 
+function reportSearchFailure(err) {
+  console.error("[engine] search failed:", err);
+  setError("AI search failed. Reload the page, or try again in a few minutes.");
+}
+
 // Async (PLAN §9.2): the threaded model move runs OFF the main thread via the start/poll shared
 // call shape (runModelSearch); the sync fallback resolves immediately. Heuristic moves run in a Web
 // Worker (requestHeuristicMove). Callers must `await` this (see runMoveWithThinking /
@@ -2273,6 +2337,16 @@ async function makeMoveForPlayer(player) {
   const slot = liveSlot(player);
   const cfg = playerConfig[slot];
   if (!cfg || cfg.type === "human") return;
+
+  if (isBackgammon()) {
+    const gen = moveGeneration, cancelEpoch = searchCancelEpoch;
+    try {
+      await backgammon.playTurn(cfg, () => gen !== moveGeneration || cancelEpoch !== searchCancelEpoch);
+    } catch (err) {
+      reportSearchFailure(err);
+    }
+    return;
+  }
 
   if (cfg.type === "model") {
     applyModelConfig(cfg, slot);
@@ -2319,8 +2393,7 @@ async function makeMoveForPlayer(player) {
     try {
       res = await beginModelMove(movePlayerTurn, cfg);
     } catch (err) {
-      console.error("[engine] search failed:", err);
-      setError("AI search failed. Reload the page, or try again in a few minutes.");
+      reportSearchFailure(err);
       return;
     }
     console.log(`model move: ${(performance.now() - searchStart).toFixed(1)}ms (${strengthText(cfg)}, thr=${usingThreadedEngine})`);
@@ -2401,12 +2474,51 @@ async function makeMoveForPlayer(player) {
   }
 }
 
+// --- Concede ---
+
+const kConcedeConfirmMs = 4000;
+let concedeTimerId = 0;  // runs while the button waits for its second click
+
+// A person who plays a computer can concede on their own turn, once the game has a move. Any change of the
+// turn takes back a first click.
+function updateConcedeButton() {
+  clearTimeout(concedeTimerId);
+  concedeTimerId = 0;
+  concedeButton.textContent = "Concede";
+  concedeButton.hidden = !loaded || soleHuman() === null;
+  concedeButton.disabled = gameOver || !isHumanSide(turn) || moveHistory.length === 0;
+}
+
+function onConcedeClick() {
+  if (!concedeTimerId) {
+    concedeButton.textContent = "Sure?";
+    concedeTimerId = setTimeout(updateConcedeButton, kConcedeConfirmMs);
+    return;
+  }
+  moveGeneration++;  // a pass that backgammon shows now doesn't end the turn any more
+  if (isBackgammon()) backgammon.dropTurn();
+  gameOver = true;
+  concededBy = turn;
+  if (isOthello()) updateOthelloLegalHints();
+  const points = isBackgammon() ? ` (${pointsText(backgammonPoints(liveGameRecord()))})` : "";
+  setStatus(`You conceded. ${winMessage(winnerSide())}${points}`);
+  onGameOver();
+  updateUndoState();
+}
+
 // --- Undo ---
+
+function canUndo() {
+  if (!loaded || autoPlay.batchMode || autoPlay.running) return false;
+  if (concededBy) return true;
+  return isBackgammon() ? backgammon.canUndo() : moveHistory.length > 0;
+}
 
 function updateUndoState() {
   syncLastMove();
+  updateConcedeButton();
   if (!undoButton) return;
-  undoButton.disabled = !loaded || moveHistory.length === 0 || autoPlay.batchMode;
+  undoButton.disabled = !canUndo();
   // Keep the transcript in sync for live play (batch updates via its own paths).
   if (!autoPlay.batchMode) updateTranscriptPanel();
 }
@@ -2443,7 +2555,7 @@ function undoSingleMove() {
 }
 
 function undoLastTurn() {
-  if (!moveHistory.length) return;
+  if (!moveHistory.length && !isBackgammon()) return;
   moveGeneration++;
   if (autoPlay.running) {
     autoPlay.running = false;
@@ -2453,6 +2565,21 @@ function undoLastTurn() {
 
   clearHighlights();
   gameOver = false;
+  // A concession is taken back on its own, and the game goes on at the same position.
+  const wasConceded = concededBy !== 0;
+  concededBy = 0;
+  if (wasConceded) {
+    updateUndoState();
+    resumeGameAfterChange();
+    return;
+  }
+
+  if (isBackgammon()) {
+    backgammon.undo();
+    updateUndoState();
+    resumeGameAfterChange();
+    return;
+  }
 
   if (soleHuman() !== null) {
     // Human-vs-AI: undo AI move + human move pair
@@ -2962,6 +3089,7 @@ async function cancelBatch() {
   // cancelAndQuiesceSearch below wouldn't stop it; the pending callback would then start a search
   // under freshly-re-enabled controls. Bumping the generation makes that callback bail.
   moveGeneration++;
+  if (isBackgammon()) backgammon.suspend();
   restoreBatchDelay();
   updateBatchDisplay();
   // §9.4: a headless/visual batch move may still be running on the pool — quiesce it BEFORE
@@ -2992,6 +3120,7 @@ async function pauseAutoPlay() {
   // controls re-enabled (config-change use-after-free). Bumping the generation makes that pending
   // callback bail; it also discards an in-flight move whose result would otherwise land post-pause.
   moveGeneration++;
+  if (isBackgammon()) backgammon.suspend();  // take back the moves that an animation shows already
   if (!autoPlay.batchMode) {
     // §9.4: a CvC model move may still be running on the pool. Quiesce it BEFORE re-enabling the
     // config/rank/selector controls — otherwise a config change (applyModelConfig / wasm_set_elo_rank
@@ -3035,6 +3164,11 @@ function updateBatchDisplay() {
   const total = p1 + draws + p2;
   const pct = total > 0 ? (n) => `${((n / total) * 100).toFixed(0)}%` : () => "";
   const progress = autoPlay.batchMode ? ` (${autoPlay.batchPlayed}/${autoPlay.batchTotal})` : "";
+  if (isBackgammon() && total > 0) {
+    const side = (name, wins, points) => `${name}: ${wins} (${pct(wins)}), ${pointsText(points)}`;
+    batchScoreEl.textContent = `${side(name1, p1, autoPlay.points.p1)} / ${side(name2, p2, autoPlay.points.p2)}${progress}`;
+    return;
+  }
   batchScoreEl.textContent = total > 0
     ? `${name1}: ${p1} (${pct(p1)}) / Draw: ${draws} (${pct(draws)}) / ${name2}: ${p2} (${pct(p2)})${progress}`
     : "";
@@ -3048,6 +3182,7 @@ function startBatch(numGames, visual) {
   autoPlay.batchTotal = numGames;
   autoPlay.batchPlayed = 0;
   autoPlay.score = { p1: 0, draws: 0, p2: 0 };
+  autoPlay.points = { p1: 0, p2: 0 };
   autoPlay.batchNames = batchPlayerNames();
   autoPlay.batchPrevDelay = autoPlay.delay;
   // Fresh batch transcript; the panel now tracks the batch instead of a live game.
@@ -3141,6 +3276,9 @@ function finishBatch() {
 }
 
 async function playHeadlessGame(p1GoesFirst) {
+  if (isBackgammon())
+    return (await backgammon.playHidden((side) => playerConfig[slotForSide(side, p1GoesFirst)])) ?? { cancelled: true };
+
   // Reset the global board for the headless game
   board = new Array(width * height).fill(0);
   // Reset heuristic opening temperature counters
@@ -3335,23 +3473,29 @@ function tallyResult(result, p1GoesFirst) {
     autoPlay.score.draws++;
   } else {
     // Map board-side winner to UI slot
-    const winnerSlot = p1GoesFirst
-      ? (result.winner === 1 ? 1 : 2)  // P1 was side 1
-      : (result.winner === 1 ? 2 : 1); // P1 was side 2
-    if (winnerSlot === 1) autoPlay.score.p1++;
-    else autoPlay.score.p2++;
+    const winner = slotForSide(result.winner, p1GoesFirst) === 1 ? "p1" : "p2";
+    autoPlay.score[winner]++;
+    if (isBackgammon()) autoPlay.points[winner] += backgammonPoints(result);
   }
 }
+
+// The points of a finished backgammon game, from its winner and final position.
+function backgammonPoints({ winner, finalBoard, concededBy: loser }) {
+  return loser ? concessionPoints(frameOf(loser, finalBoard)) : pointsWon(frameOf(winner, finalBoard));
+}
+function pointsText(points) { return `${points} point${points === 1 ? "" : "s"}`; }
 
 // --- Game transcript ---
 //
 // Builds a self-describing, LLM-friendly text log of the game(s). A game record
 // is { moves, finalBoard, winner, p1GoesFirst, winLine?, inProgress? } where:
 //   moves      : array of { piece, idx } | { piece, pass: true } (piece = board side 1/2), plus
-//                thinkMs (the search time) on a move a model or heuristic chose
+//                thinkMs (the search time) on a move a model or heuristic chose. A backgammon turn has
+//                its notation in `text`
 //   finalBoard : snapshot of board[] at game end
 //   winner     : board side 1/2, or 0 for a draw
 //   p1GoesFirst: true if UI Player 1's config played board side 1 this game
+//   concededBy : the side that conceded, or 0 (only a game on the board can end that way)
 // Coordinates: column letter a.. left→right, row number 1.. top→bottom (a1 = top-left).
 
 // Bijective base-26 column label (a, b, ..., z, aa, ...). Boards are small so
@@ -3427,11 +3571,15 @@ function transcriptHeader() {
   const lines = [];
   lines.push(`# learnTTT game transcript`);
   lines.push(`# Generated ${new Date().toLocaleString()}, ${document.getElementById("buildStamp").textContent}`);
-  lines.push(`Game: ${getGameName()} — ${width}x${height}, ${rule}`);
+  lines.push(`Game: ${getGameName()} — ${boardSizeText()}, ${rule}`);
   const saveLine = transcriptSaveLine();
   if (saveLine) lines.push(`Save: ${currentSaveFileName || "(loaded save)"} • ${saveLine}`);
   lines.push(`Player 1: ${transcriptPlayerDescriptor(1)}`);
   lines.push(`Player 2: ${transcriptPlayerDescriptor(2)}`);
+  if (isBackgammon()) {
+    lines.push("Turns: the dice, then each checker's move. Each side counts the points from its own home, so it moves from 24 to 1. \"*\" = a hit, \"bar\" = entry from the bar, \"off\" = borne off.");
+    return lines.join("\n");
+  }
   lines.push(`Coords: column letter a-${colLabel(width - 1)} left->right, row 1-${height} top->bottom (a1 = top-left). Side 1 always moves first.`);
   if (isOthello()) lines.push(`Othello: "pass" = no legal move; game ends on two consecutive passes.`);
   return lines.join("\n");
@@ -3439,6 +3587,10 @@ function transcriptHeader() {
 
 // ASCII render of a final/current position. X = board side 1, O = board side 2.
 function renderBoardAscii(arr, p1GoesFirst, label) {
+  if (isBackgammon()) {
+    const names = [1, 2].map((side) => `${sideColorName(side)} (P${slotForSide(side, p1GoesFirst)})`);
+    return `${label} (point:checkers, as each side counts its own points):\n${positionText(arr, names)}`;
+  }
   const slotSide1 = slotForSide(1, p1GoesFirst);
   const slotSide2 = slotForSide(2, p1GoesFirst);
   const lines = [];
@@ -3470,25 +3622,29 @@ function transcriptResultLine(rec) {
   }
   const slot = slotForSide(w, rec.p1GoesFirst);
   const who = `P${slot} (${sideColorName(w)})`;
+  if (rec.concededBy) {
+    const points = isBackgammon() ? ` — ${pointsText(backgammonPoints(rec))}` : "";
+    return `${who} wins, because ${sideColorName(rec.concededBy)} conceded${points}`;
+  }
   if (isOthello()) return `${who} wins — ${othelloScore()}`;
+  if (isBackgammon()) return `${who} wins ${winName(backgammonPoints(rec))} — ${pointsText(backgammonPoints(rec))}`;
   const lineInfo = rec.winLine?.length ? ` — line ${rec.winLine.map(cellLabel).join("-")}` : "";
   return `${who} wins${lineInfo}`;
 }
 
 function composeGameSection(rec, index, total) {
   const lines = [];
-  const slotSide1 = slotForSide(1, rec.p1GoesFirst);
-  const slotSide2 = slotForSide(2, rec.p1GoesFirst);
+  // In backgammon the opening roll decides who starts, and the first turn in the record shows who did.
+  const first = isBackgammon() ? rec.moves[0]?.piece : 1;
+  const who = (side) => `P${slotForSide(side, rec.p1GoesFirst)} (${sideColorName(side)})`;
   if (total > 1) lines.push(`=== Game ${index + 1} of ${total} ===`);
-  lines.push(`P${slotSide1} (${sideColorName(1)}) moves first vs P${slotSide2} (${sideColorName(2)})`);
+  lines.push(first ? `${who(first)} moves first vs ${who(3 - first)}` : `${who(1)} vs ${who(2)}`);
 
   const numW = String(Math.max(1, rec.moves.length)).length;
   rec.moves.forEach((m, i) => {
-    const slot = slotForSide(m.piece, rec.p1GoesFirst);
-    const label = `P${slot} (${sideColorName(m.piece)})`;
-    const coord = m.pass ? "pass" : cellLabel(m.idx);
+    const coord = m.text ?? (m.pass ? "pass" : cellLabel(m.idx));
     const time = Number.isFinite(m.thinkMs) ? `${coord.padEnd(5)} ${formatThinkTime(m.thinkMs)}` : coord;
-    lines.push(`  ${String(i + 1).padStart(numW)}. ${label.padEnd(13)} ${time}`);
+    lines.push(`  ${String(i + 1).padStart(numW)}. ${who(m.piece).padEnd(13)} ${time}`);
   });
   if (rec.moves.length === 0) lines.push("  (no moves yet)");
 
@@ -3507,9 +3663,13 @@ function liveGameRecord() {
   let winner = 0;
   let winLine = null;
   if (gameOver) {
-    if (isOthello()) {
+    if (concededBy) {
+      winner = winnerSide();
+    } else if (isOthello()) {
       const { black, white } = countOthelloPieces();
       winner = othelloWinnerFromCounts(black, white);
+    } else if (isBackgammon()) {
+      winner = winnerSide();
     } else if (winningCells.length) {
       const lastPlaced = [...moveHistory].reverse().find(m => !m.pass);
       winner = lastPlaced ? lastPlaced.piece : 0;
@@ -3522,6 +3682,7 @@ function liveGameRecord() {
     winner,
     p1GoesFirst: liveP1GoesFirst,
     winLine,
+    concededBy,
     inProgress: !gameOver,
   };
 }
@@ -3786,8 +3947,9 @@ async function loadSaveFile(file) {
   // Classify CNN by the direct export, once, so isFixedTopologySave()/isNeatSave() are correct for the
   // rest of this load (selector coercion, UI gating) without re-calling into wasm on every render.
   isCnnModel = (typeof Module._wasm_is_cnn === "function") ? !!Module._wasm_is_cnn() : false;
-  // The single-thread bundle searches a CNN save in the model worker, which loads its own copy.
-  if (!usingThreadedEngine && isCnnModel) setModelWorkerSave(data);
+  // The single-thread bundle searches a CNN save in the model worker, which loads its own copy. Backgammon's
+  // search runs on one thread, so it uses the worker with either bundle.
+  if ((!usingThreadedEngine || isBackgammon()) && isCnnModel) setModelWorkerSave(data);
 
   // Initialize max elo rank
   if (typeof Module._wasm_get_max_elo_rank === "function") {
@@ -3835,6 +3997,7 @@ async function loadSaveFile(file) {
   }
   autoPlay.batchPlayed = 0;
   autoPlay.score = { p1: 0, draws: 0, p2: 0 };
+  autoPlay.points = { p1: 0, p2: 0 };
   updateBatchDisplay();
   // Discard any prior batch transcript; the panel tracks the freshly loaded game.
   batchTranscripts = [];
@@ -4816,6 +4979,7 @@ const modelChannel = createWorkerChannel({
   tag: "model",
   cancelled: Object.freeze({ status: SEARCH_CANCELLED, move: -1 }),
   mapReply: (reply) => {
+    if (reply.line !== undefined) return { status: SEARCH_OK, line: reply.line };
     modelWorkerFpu = reply.fpu;
     return { status: SEARCH_OK, move: reply.move };
   },
@@ -4842,7 +5006,7 @@ function setSearchOptions({ fpuReduction, openingVisitShare }) {
 }
 
 function canUseModelWorker() {
-  return !usingThreadedEngine && modelWorkerSave !== null && modelChannel.usable;
+  return (!usingThreadedEngine || isBackgammon()) && modelWorkerSave !== null && modelChannel.usable;
 }
 
 // The synchronous path on the page's own module. `snapshot`, when given, is copied to boardPtr first.
@@ -4854,9 +5018,8 @@ function selectModelMoveSync(turnSide, sims, snapshot) {
   return { status: SEARCH_OK, move: Module._wasm_select_move(boardPtr, turnSide, sims) };
 }
 
-// Resolves with { status, move } like runModelSearch. Searches the board the caller copied to boardPtr.
-function requestWorkerModelMove(turnSide, sims) {
-  const snapshot = Module.HEAP32.slice(boardPtr >> 2, (boardPtr >> 2) + board.length);
+// Post a job to the model worker, after the save when the worker doesn't have it yet.
+function requestFromModelWorker(job, fallback) {
   const save = modelWorkerSave;
   return modelChannel.request((id) => {
     const messages = [];
@@ -4864,11 +5027,89 @@ function requestWorkerModelMove(turnSide, sims) {
       messages.push({ type: "load", gen: save.gen, save: save.blob });
       modelWorkerLoadedGen = save.gen;
     }
-    messages.push({ type: "search", id, gen: save.gen, board: snapshot, turn: turnSide, sims,
-                    fpu: searchFpuReduction, openingShare: searchOpeningShare });
+    messages.push({ ...job, id, gen: save.gen });
     return messages;
-  }, () => selectModelMoveSync(turnSide, sims, snapshot));
+  }, fallback);
 }
+
+// Resolves with { status, move } like runModelSearch. Searches the board the caller copied to boardPtr.
+function requestWorkerModelMove(turnSide, sims) {
+  const snapshot = Module.HEAP32.slice(boardPtr >> 2, (boardPtr >> 2) + board.length);
+  return requestFromModelWorker({ type: "search", board: snapshot, turn: turnSide, sims,
+                                  fpu: searchFpuReduction, openingShare: searchOpeningShare },
+                                () => selectModelMoveSync(turnSide, sims, snapshot));
+}
+
+// --- Backgammon ---
+
+// The page's own engine answers one request line (games/backgammon/backgammon_serve.h).
+function askBackgammonEngine(line, sims = 0, policyTemperature = 0) {
+  return Module.ccall("wasm_backgammon_request", "string", ["string", "number", "number"], [line, sims, policyTemperature]);
+}
+
+// The engine's play for a model player, as a reply line, or null when something cancelled the request. As in
+// the other games, a player without a search runs here on the main thread, in a new task.
+async function requestBackgammonTurn(line, cfg) {
+  const cancelEpoch = searchCancelEpoch;
+  const sims = Math.max(0, cfg.sims ?? getDefaultModelSims());
+  if (cfg.policyTemperature !== null) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return searchCancelEpoch !== cancelEpoch ? null : askBackgammonEngine(line, 0, cfg.policyTemperature);
+  }
+  const onThisThread = () => ({ status: SEARCH_OK, line: askBackgammonEngine(line, sims) });
+  const res = canUseModelWorker() ? await requestFromModelWorker({ type: "backgammon", line, sims }, onThisThread)
+    : onThisThread();
+  return res.status === SEARCH_CANCELLED || searchCancelEpoch !== cancelEpoch ? null : res.line;
+}
+
+// The last turn for the status trail, for example "Black (model) 31: 8/5 6/5 (1.2s)".
+function lastBackgammonTurnText() {
+  const last = moveHistory.at(-1);
+  if (!last) return "";
+  const time = Number.isFinite(last.thinkMs) ? ` (${formatThinkTime(last.thinkMs)})` : "";
+  return `${playerName(last.piece)} ${last.text}${time}`;
+}
+
+const kBackgammonAspect = 15 / 12.4;  // style.css .board.bg
+
+const backgammon = createBackgammon({
+  boardEl,
+  turnButton,
+  state: {
+    get turn() { return turn; },
+    set turn(side) { turn = side; },
+    get history() { return moveHistory; },
+    get board() { return board; },
+    set board(cells) { board = cells; },
+  },
+  host: {
+    isHuman: isHumanSide,
+    sideName: sideColorName,
+    turnText: turnMessage,
+    takesInput: () => boardEl.dataset.preview !== "0",
+    rules: askBackgammonEngine,
+    askForTurn: requestBackgammonTurn,
+    // Against a person a checker moves at full speed. Between two computers the moves of a turn take at most
+    // about the time of the Delay slider.
+    async holdMove(fullMs, shownAt = lastShownAt) {
+      lastShownAt = shownAt;
+      await holdForAutoPlayDelay(moveGeneration);
+      lastShownAt = performance.now();
+      return autoPlay.running ? Math.min(fullMs, autoPlay.delay / 4) : fullMs;
+    },
+    setStatus,
+    note: pushStatusHistory,
+    personActed: leaveBatchView,
+    changed: updateUndoState,
+    next: scheduleNextMove,
+    generation: () => moveGeneration,
+    finish(points) {
+      gameOver = true;
+      setStatus(`${winMessage(turn)} ${winName(points)} (${pointsText(points)})`);
+      onGameOver();
+    },
+  },
+});
 
 // §9.4 "simplest safe form": disable board/config-mutating controls while an off-main-thread model
 // search is in flight (re-enable on resolve/reject). runMoveWithThinking decides which searches take
@@ -5010,7 +5251,7 @@ function init() {
   boardEl.addEventListener("pointerleave", () => setHoveredCell(null));
   initTheme();
   initMotion();
-  initBoardView();
+  window.__demo.view3d = initBoardView();
 
   // New Game
   newGameButton.addEventListener("click", guardAsync(async () => {
@@ -5063,6 +5304,8 @@ function init() {
       undoLastTurn();
     }));
   }
+
+  concedeButton.addEventListener("click", onConcedeClick);
 
   // Per-player type/strength/selector/rank change handlers
   for (const player of [1, 2]) {

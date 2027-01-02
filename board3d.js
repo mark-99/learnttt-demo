@@ -1,8 +1,12 @@
 // The optional 3D board. It draws whatever the DOM board (#board, built by app.js) shows: a MutationObserver
-// reads the .p1/.p2/.legal/.last/.win/.landing classes, and a click on the canvas becomes a click on the
+// reads the .p1/.p2/.legal/.last/.win/.landing classes (backgammon: data attributes), and a click on the canvas becomes a click on the
 // matching cell. The game rules stay in app.js, and this file never changes the game state.
 //
 // Frames are drawn on demand only, because the engine's search may be using every core.
+import { buildBackgammon } from "./board3d-backgammon.js";
+import {
+  easeInOut, glossy, mesh, paintDot, paintWood, paintedSlab, pickOnPlane, solid, strokeLines,
+} from "./board3d-parts.js";
 import * as THREE from "./vendor/three.bundle.min.js";
 
 const kLineColor = "#2a1a08";
@@ -23,7 +27,6 @@ const kHexRadius = 1 / Math.sqrt(3);  // cells are one unit wide
 const isMotionOff = () => document.documentElement.dataset.motion === "off";  // set by app.js initMotion
 
 const easeInQuad = (t) => t * t;
-const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
 
 // A fall under gravity with one small bounce: returns the height left, from 1 to 0.
 function fallHeight(t) {
@@ -33,86 +36,9 @@ function fallHeight(t) {
   return 4 * kBounce * u * (1 - u);
 }
 
-// --- Materials and shared parts ---
-
-function solid(color, options = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...options });
-}
-
-function glossy(color, options = {}) {
-  return new THREE.MeshPhysicalMaterial({ color, roughness: 0.48, clearcoat: 0.25, clearcoatRoughness: 0.45, ...options });
-}
-
-function mesh(geometry, material, { cast = true, receive = true } = {}) {
-  const m = new THREE.Mesh(geometry, material);
-  m.castShadow = cast;
-  m.receiveShadow = receive;
-  return m;
-}
-
-// A top surface painted on a canvas. `paint(ctx, unit)` draws in board units, with the origin at the
-// top-left corner of a cols x rows area.
-function paintedTexture(cols, rows, paint) {
-  const kPixelsPerUnit = Math.min(128, Math.floor(1800 / Math.max(cols, rows)));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(cols * kPixelsPerUnit);
-  canvas.height = Math.round(rows * kPixelsPerUnit);
-  const ctx = canvas.getContext("2d");
-  ctx.scale(kPixelsPerUnit, kPixelsPerUnit);
-  paint(ctx);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function paintWood(ctx, w, h, base, grain) {
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = grain;
-  const kLines = 90;
-  for (let i = 0; i < kLines; i++) {
-    const y = (i / kLines) * h;
-    const wave = 0.05 + 0.04 * Math.sin(i * 1.7);
-    ctx.globalAlpha = 0.08 + 0.1 * Math.abs(Math.sin(i * 2.3));
-    ctx.lineWidth = 0.012 + 0.02 * Math.abs(Math.sin(i * 0.9));
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.bezierCurveTo(w * 0.3, y + wave, w * 0.6, y - wave * 1.6, w, y + wave * 0.6);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-}
-
-function strokeLines(ctx, lines, color, lineWidth) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lineWidth;
-  ctx.beginPath();
-  for (const [x1, y1, x2, y2] of lines) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
-  ctx.stroke();
-}
-
-function paintDot(ctx, x, y, radius, color) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-// A slab with its top at y = 0 and a painted top surface.
-function paintedSlab(w, d, thickness, sideColor, paint) {
-  const group = new THREE.Group();
-  const body = mesh(new THREE.RoundedBoxGeometry(w, thickness, d, 4, 0.12), solid(sideColor));
-  body.position.y = -thickness / 2 - 0.002;
-  const top = mesh(new THREE.PlaneGeometry(w - 0.2, d - 0.2),
-    new THREE.MeshStandardMaterial({ map: paintedTexture(w - 0.2, d - 0.2, paint), roughness: 0.65 }), { cast: false });
-  top.rotation.x = -Math.PI / 2;
-  group.add(body, top);
-  return group;
-}
-
-// --- The five games ---
-// Each builder returns:
+// --- The games with one piece on a cell ---
+// Each builder returns the fields below. buildBackgammon returns some of them, and a sync() that places its own
+// pieces, pickables() (the objects of those pieces), shown() (how many there are on each cell) and dispose().
 //   board          the static scenery
 //   pos(idx)       the resting position of a piece
 //   pick           a function (raycaster) => idx or -1
@@ -122,6 +48,7 @@ function paintedSlab(w, d, thickness, sideColor, paint) {
 //   winPlate       the geometry of a gold plate under a winning piece, in place of the ring
 //   dropFrom       the height a new piece falls from (a function of idx)
 //   box            [min, max] corners the camera must keep in view
+//   corners        the points the camera must keep in view, for a board that leaves much of its box empty
 //   view           the default camera direction
 
 function gridGame(cols, rows) {
@@ -136,15 +63,6 @@ function gridGame(cols, rows) {
     box: [new THREE.Vector3(-cols / 2 - 0.4, -0.3, -rows / 2 - 0.4), new THREE.Vector3(cols / 2 + 0.4, 0.3, rows / 2 + 0.4)],
     view: new THREE.Vector3(0, 1, 0.6),
     dropFrom: () => 1.6,
-  };
-}
-
-// Intersect the ray with the plane y = 0 and turn the point into a cell.
-function pickOnPlane(cellAt) {
-  return ({ ray }) => {
-    if (ray.direction.y >= 0) return -1;
-    const t = -ray.origin.y / ray.direction.y;
-    return cellAt(ray.origin.clone().addScaledVector(ray.direction, t));
   };
 }
 
@@ -193,7 +111,12 @@ function buildGomoku({ cols, rows, stars }) {
     ...gridGame(cols, rows),
     board: paintedSlab(cols + 0.6, rows + 0.6, 0.7, "#a9763c", (ctx) => {
       const w = cols + 0.4, h = rows + 0.4, o = 0.7;  // o: the first line's distance from the edge
-      paintWood(ctx, w, h, "#d6a763", "#7a4a1a");
+      // The grain runs away from the player, as on the 2D board.
+      ctx.save();
+      ctx.translate(w, 0);
+      ctx.rotate(Math.PI / 2);
+      paintWood(ctx, h, w, "#d6a763", "#7a4a1a", 1);
+      ctx.restore();
       const lines = [];
       for (let i = 0; i < cols; i++) lines.push([o + i, o, o + i, o + rows - 1]);
       for (let i = 0; i < rows; i++) lines.push([o, o + i, o + cols - 1, o + i]);
@@ -315,7 +238,7 @@ function buildConnect4({ cols, rows, colors }) {
 }
 
 function buildHex({ cols, rows, colors }) {
-  const kStep = kHexRadius * 1.5, kTileHeight = 0.22, kEdgeDrop = 0.13;
+  const kStep = kHexRadius * 1.5, kTileHeight = 0.22, kEdgeDrop = 0.13, kBandHeight = 0.2;
   const spanX = cols + (rows - 1) / 2, spanZ = (rows - 1) * kStep;
   const x = (row, col) => col + (rows - 1 - row) / 2 - (spanX - 1) / 2;
   const z = (row) => row * kStep - spanZ / 2;
@@ -325,21 +248,41 @@ function buildHex({ cols, rows, colors }) {
   const tile = new THREE.CylinderGeometry(kHexRadius * 0.93, kHexRadius * 0.97, kTileHeight, 6);
   const tileMaterial = solid("#f1e6d2");
   const goal = { 1: glossy(colors[1]), 2: glossy(colors[2]) };
-  const edge = { 1: solid(colors[1], { roughness: 0.85 }), 2: solid(colors[2], { roughness: 0.85 }) };
-  const addTile = (row, col, material, drop) => {
-    const m = mesh(tile, material);
-    m.position.set(x(row, col), -kTileHeight / 2 - drop, z(row));
+  for (let idx = 0; idx < cols * rows; idx++) {
+    const m = mesh(tile, tileMaterial);
+    m.position.copy(pos(idx)).setY(-kTileHeight / 2);
+    board.add(m);
+  }
+
+  // A band along each side, which the outer tiles overlap: Red joins the far and near rows, Blue the left and
+  // right. The corners are [row, column] positions, which may be fractions or lie outside the cells.
+  const addBand = (side, corners) => {
+    const shape = new THREE.Shape();
+    corners.forEach(([row, col], i) => shape[i ? "lineTo" : "moveTo"](x(row, col), -z(row)));
+    const m = mesh(new THREE.ExtrudeGeometry(shape, { depth: kBandHeight, bevelEnabled: false }), solid(colors[side], { roughness: 0.85 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = -kEdgeDrop - kBandHeight;
     board.add(m);
   };
-  for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) addTile(row, col, tileMaterial, 0);
-  // A sunken row of coloured tiles outside each edge: Red joins the far and near rows, Blue the left and right.
-  for (let col = 0; col < cols; col++) { addTile(-1, col, edge[1], kEdgeDrop); addTile(rows, col, edge[1], kEdgeDrop); }
-  for (let row = 0; row < rows; row++) { addTile(row, -1, edge[2], kEdgeDrop); addTile(row, cols, edge[2], kEdgeDrop); }
+  const kOut = 1.05, low = -kOut, lastRow = rows - 1, lastCol = cols - 1, highRow = lastRow + kOut, highCol = lastCol + kOut;
+  addBand(1, [[low, low], [low, highCol], [0, lastCol], [0, 0]]);
+  addBand(1, [[highRow, low], [highRow, highCol], [lastRow, lastCol], [lastRow, 0]]);
+  addBand(2, [[low, low], [highRow, low], [lastRow, 0], [0, 0]]);
+  addBand(2, [[low, highCol], [highRow, highCol], [lastRow, lastCol], [0, lastCol]]);
+
+  // A dark bed keeps the bands from showing in the gaps between the other tiles. It has no side walls, because
+  // the camera would see them edge-on and they would show through the tiles as dotted lines.
+  const bed = mesh(new THREE.PlaneGeometry(1, 1), solid("#5d6c66"));
+  [[0, 0], [0, lastCol], [lastRow, 0], [lastRow, lastCol]].forEach(([row, col], i) =>
+    bed.geometry.attributes.position.setXY(i, x(row, col), -z(row)));
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.y = -kEdgeDrop + 0.01;
+  board.add(bed);
 
   const stone = new THREE.CylinderGeometry(kHexRadius * 0.74, kHexRadius * 0.82, 0.24, 6);
   const cap = new THREE.CylinderGeometry(kHexRadius * 0.4, kHexRadius * 0.4, 0.02, 6);
   const capMaterial = glossy("#8fbcf2");
-  const halfX = spanX / 2 + 1, halfZ = spanZ / 2 + 1.4;
+  const outline = [[low, low], [low, highCol], [highRow, highCol], [highRow, low]];
   return {
     board, pos,
     pick: pickOnPlane((p) => {
@@ -367,12 +310,13 @@ function buildHex({ cols, rows, colors }) {
     markHeight: 0.27,
     winPlate: () => new THREE.CylinderGeometry(kHexRadius, kHexRadius, 0.1, 6),
     dropFrom: () => 1.4,
-    box: [new THREE.Vector3(-halfX, -0.3, -halfZ), new THREE.Vector3(halfX, 0.3, halfZ)],
+    box: [new THREE.Vector3(x(highRow, low), -0.3, z(low)), new THREE.Vector3(x(low, highCol), 0.3, z(highRow))],
+    corners: outline.flatMap(([row, col]) => [-0.3, 0.3].map((y) => new THREE.Vector3(x(row, col), y, z(row)))),
     view: new THREE.Vector3(0, 1, 0.78),
   };
 }
 
-const kBuilders = { ttt: buildTicTacToe, c4: buildConnect4, oth: buildOthello, hex: buildHex, gomoku: buildGomoku };
+const kBuilders = { ttt: buildTicTacToe, c4: buildConnect4, oth: buildOthello, hex: buildHex, gomoku: buildGomoku, bg: buildBackgammon };
 
 // --- The view ---
 
@@ -418,6 +362,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
   let stage = null;                        // the group that holds everything belonging to that board
   let pieces = new Map();                  // idx -> { object, side }
   let marks = null;
+  let lastMark = null;                     // the dot on the last piece, which moves with it
   let floorShadow = null;                  // the material of the shadow under the board
   let hovered = -1;
   let isWon = false;
@@ -441,6 +386,8 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     if (tweens.length) requestFrame();
   }
 
+  function stop(tween) { tweens = tweens.filter((t) => t !== tween); }
+
   function animate(duration, delay, update) {
     if (isMotionOff()) { update(1); return null; }
     update(0);
@@ -454,9 +401,8 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     const [min, max] = game.box;
     const centre = min.clone().add(max).multiplyScalar(0.5);
     const target = centre.clone();
-    const corners = [];
-    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z])
-      corners.push(new THREE.Vector3(x, y, z));
+    const corners = game.corners ?? [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) =>
+      [min.z, max.z].map((z) => new THREE.Vector3(x, y, z))));
     const project = () => corners.map((c) => c.clone().project(camera));
     const fits = (distance) => {
       camera.position.copy(target).addScaledVector(direction, distance);
@@ -516,6 +462,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
       o.material?.map?.dispose();
       o.material?.dispose();
     });
+    game?.dispose?.();
     if (stage) scene.remove(stage);
     tweens = [];
     pieces = new Map();
@@ -586,7 +533,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     const from = piece.side === 2 ? Math.PI : 0;
     piece.side = side;
     // A quick next move can turn the disc back before its last flip has finished or even started.
-    tweens = tweens.filter((tween) => tween !== piece.tween);
+    stop(piece.tween);
     piece.tween = animate(kFlipMs, delay, (t) => {
       disc.rotation.x = from + Math.PI * easeInOut(t);
       piece.object.position.y = 0.75 * Math.sin(Math.PI * t);
@@ -594,13 +541,14 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     });
   }
 
-  // Lay a flat mark on the cell, facing up, or facing the player on an upright board.
-  function addMark(idx, geometry, material, height) {
+  // Lay a flat mark on the cell, or on `piece`, facing up, or facing the player on an upright board.
+  function addMark(idx, geometry, material, height, piece = null) {
     const mark = mesh(geometry, material, { cast: false });
-    mark.position.copy(game.pos(idx));
+    if (!piece) mark.position.copy(game.pos(idx));
     if (game.upright) mark.position.z += height;
     else { mark.rotation.x = -Math.PI / 2; mark.position.y += height; }
-    marks.add(mark);
+    (piece ? piece.object : marks).add(mark);
+    return mark;
   }
 
   function addRing(idx, radius, tube, color, height) {
@@ -667,6 +615,10 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
   }
 
   function clearMarks() {
+    lastMark?.removeFromParent();
+    lastMark?.geometry.dispose();
+    lastMark?.material.dispose();
+    lastMark = null;
     marks.traverse((o) => {
       if (!o.isMesh) return;
       o.material.dispose();
@@ -678,6 +630,13 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
   function sync(animated = true) {
     if (!game) return;
     const cellEls = cells();
+    if (game.sync) {
+      clearMarks();
+      game.sync({ boardEl, stage, marks, animated, animate, stop }, cellEls);
+      canvas.style.cursor = cellEls[hovered]?.dataset.mark ? "pointer" : "grab";
+      requestFrame();
+      return;
+    }
     const lastIdx = cellEls.findIndex((c) => c.classList.contains("last"));
     const preview = Number(boardEl.dataset.preview);
     const lastPos = lastIdx >= 0 ? game.pos(lastIdx) : null;
@@ -703,7 +662,7 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     if (lastIdx >= 0) {
       const tone = getComputedStyle(cellEls[lastIdx]).getPropertyValue("--last-mark").trim();
       const height = typeof game.markHeight === "function" ? game.markHeight(sideOf(cellEls[lastIdx])) : game.markHeight;
-      addMark(lastIdx, new THREE.CircleGeometry(0.075, 32), solid(tone, { transparent: true, opacity: 0.55 }), height);
+      lastMark = addMark(lastIdx, new THREE.CircleGeometry(0.075, 32), solid(tone, { transparent: true, opacity: 0.55 }), height, pieces.get(lastIdx));
     }
 
     const ghostIdx = game.upright ? cellEls.findIndex((c) => c.classList.contains("landing")) : hovered;
@@ -735,7 +694,8 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     raycaster.setFromCamera(new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((event.clientY - rect.top) / rect.height) * 2), camera);
     // A piece stands above the board plane, so a ray that hits it can reach the plane in the next cell.
-    const [hit] = game.upright ? [] : raycaster.intersectObjects([...pieces.values()].map((piece) => piece.object));
+    const objects = game.pickables?.() ?? [...pieces.values()].map((piece) => piece.object);
+    const [hit] = game.upright ? [] : raycaster.intersectObjects(objects);
     if (!hit) return game.pick(raycaster);
     let object = hit.object;
     while (object.userData.idx === undefined) object = object.parent;
@@ -761,7 +721,10 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
   canvas.addEventListener("pointerup", (e) => {
     const isClick = isNearPress(e);
     pressed = null;
-    if (isClick && e.button === 0) cells()[pickCell(e)]?.click();
+    if (!isClick || e.button !== 0) return;
+    // `detail` marks a click of a pointer, because a click from the keyboard moves the focus in backgammon.
+    cells()[pickCell(e)]?.dispatchEvent(
+      new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1, pointerType: e.pointerType }));
   });
   window.addEventListener("themechange", () => { if (game) { setFloorShadow(); requestFrame(); } });
   canvas.addEventListener("webglcontextlost", (e) => { setActive(false); controls.dispose(); onLost(); });
@@ -785,5 +748,13 @@ export function createBoard3d({ boardEl, container, onHover, onLost }) {
     resizeObserver.observe(container);
   }
 
-  return { setActive };
+  return {
+    setActive,
+    // For the browser tests: where a cell's piece is on the page, and what the backgammon board shows.
+    cellPoint(idx) {
+      const p = game.pos(idx).clone().project(camera), rect = canvas.getBoundingClientRect();
+      return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+    },
+    shown: () => game.shown(),
+  };
 }

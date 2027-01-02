@@ -90,8 +90,12 @@
             <div class="winner-display"></div>
           </div>
           <div class="controls controls-actions">
+            <!-- Backgammon only: rolls the dice and confirms the move (web/backgammon.js). -->
+            <button id="turnButton" class="primary" hidden disabled>Roll dice</button>
             <button id="newGame" class="primary" disabled>New Game</button>
             <button id="undoMove" class="secondary" disabled>Undo</button>
+            <!-- Only in a game of one person against a computer (app.js updateConcedeButton). -->
+            <button id="concede" class="secondary" hidden disabled>Concede</button>
             <label class="toggle"><input id="animateMoves" type="checkbox" checked />Animate moves</label>
           </div>
 

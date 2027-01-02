@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-12-27T16:43:45Z",
+  "generated": "2027-01-02T12:22:17Z",
   "wasm": "../learnttt.wasm",
   "_comment": "Web-play demo manifest (docs/PLAN-webui-demo-fbf243.md \u00a75). COPY (labels, order, matchups, sims, blurbs, source detail) is hand-authored and reviewed in git; the identity guards (gameType/boardWidth/boardHeight/winLength) plus bytes/rawBytes/sha256/model/source.canonical are STAMPED by scripts/build-demo-bundle.sh from web/demo/curation-pins.json + the built models. Re-running the build never clobbers copy.",
   "games": [
@@ -227,6 +227,42 @@
         "bundledCycles": 449985
       },
       "fpuReduction": 0
+    },
+    {
+      "id": "bg",
+      "label": "Backgammon",
+      "order": 6,
+      "gameType": 6,
+      "boardWidth": 26,
+      "boardHeight": 1,
+      "winLength": 0,
+      "model": "models/backgammon-pilot-r1080.sav.zst",
+      "bytes": 5786159,
+      "rawBytes": 15512252,
+      "sha256": "61eb71b193054013bc206cd23523b60da1e16e5271d99070f5cb266eed0412de",
+      "defaultMatchup": {
+        "p1": "human",
+        "p2": "model"
+      },
+      "sims": 400,
+      "heuristicPly": null,
+      "modelLevels": {
+        "easy": {
+          "policyTemperature": 0.72
+        },
+        "medium": {
+          "policyTemperature": 0.26
+        }
+      },
+      "blurb": "AlphaZero-lite 6x64 CNN for backgammon, trained from scratch by self-play only, with four million games in 80 hours on one PC. At Strong it loses 0.07 points a game to GNU Backgammon without look-ahead. The dice decide many single games, so a weaker player often wins one. The net doesn't use the doubling cube.",
+      "notice": "At Strong, this net searches on one processor core. A turn takes one to three seconds on a desktop and longer on laptops and phones.",
+      "source": {
+        "metric": "pinned",
+        "canonical": "saves/backgammon-pilot-r1080.sav",
+        "detail": "Pin after docs/BRIEF-backgammon-pilot.md section 8 and docs/PLAN-backgammon-programme.md BP-D2. The pilot's final net (cnn6x64, averaged weights, cpuct 1.25), scored at -0.073 [-0.076, -0.070] points a game against GNU Backgammon 0-ply at 400 sims and -0.153 [-0.161, -0.145] without search. Levels from BP-D8: Easy between -1.0 and -0.6, Medium between -0.35 and -0.20 points a game against the same opponent.",
+        "evalConfig": "sims=400, cubeless, GNU Backgammon 0-ply, PureTD harness",
+        "bundledCycles": 4034560
+      }
     }
   ]
 }

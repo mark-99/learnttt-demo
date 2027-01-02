@@ -8,10 +8,13 @@
 // save.
 //
 // Request:  { type: "load", gen, save: Blob }  (no reply; a failure is reported by the next search)
+//           { type: "backgammon", id, gen, line, sims }
+//           (one request line of games/backgammon/backgammon_serve.h, answered with a search)
 //           { type: "search", id, gen, board: Int32Array, turn, sims, fpu, openingShare }
 //           (fpu is the first-play urgency, null for the historical rule q = 0, and openingShare is the
 //           opening visit share, null for none)
-// Response: { id, move, fpu } or { id, error }  (fpu = the value applied, -1 when clear)
+// Response: { id, line } to a backgammon request, { id, move, fpu } to a search (fpu = the value applied, -1
+//           when clear), or { id, error }
 "use strict";
 
 importScripts("learnttt.js", "worker-common.js");
@@ -49,21 +52,29 @@ async function load(req) {
   }
 }
 
-async function search(req) {
+// Run `job(module, req)` on the save the request names, and post what it returns with the request's id.
+async function answer(req, job) {
   try {
     if (req.gen !== loadedGen)
       throw new Error(loadError ? `save not loaded: ${loadError}` : `save generation ${req.gen} not loaded`);
-    const M = await getModule();
-    M._wasm_set_fpu_reduction(req.fpu ?? -1);
-    M._wasm_set_opening_visit_share?.(req.openingShare ?? -1);
-    const move = M._wasm_select_move(copyBoard(M, req.board), req.turn, req.sims);
-    self.postMessage({ id: req.id, move, fpu: M._wasm_get_fpu_reduction() });
+    self.postMessage({ id: req.id, ...job(await getModule(), req) });
   } catch (err) {
     self.postMessage({ id: req.id, error: String(err?.message ?? err) });
   }
 }
 
+const jobs = {
+  search(M, req) {
+    M._wasm_set_fpu_reduction(req.fpu ?? -1);
+    M._wasm_set_opening_visit_share?.(req.openingShare ?? -1);
+    return { move: M._wasm_select_move(copyBoard(M, req.board), req.turn, req.sims), fpu: M._wasm_get_fpu_reduction() };
+  },
+  backgammon(M, req) {
+    return { line: M.ccall("wasm_backgammon_request", "string", ["string", "number", "number"], [req.line, req.sims, 0]) };
+  },
+};
+
 self.onmessage = (e) => {
   const req = e.data;
-  queue = queue.then(() => (req.type === "load" ? load(req) : search(req)));
+  queue = queue.then(() => (req.type === "load" ? load(req) : answer(req, jobs[req.type])));
 };

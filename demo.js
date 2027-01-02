@@ -48,6 +48,9 @@ const kTabIcons = {
   4: `<path d="M7.5 .8l6.2 3.6v7.2l-6.2 3.6-6.2-3.6V4.4z" fill="#dd4f49"/><path d="M19.5 .8l6.2 3.6v7.2l-6.2 3.6-6.2-3.6V4.4z" fill="#4a8fd6"/>`,
   5: `<path d="M0 8h26M8 0v16M18 0v16" stroke="#c89a50" stroke-width="1.4"/>
       <circle cx="8" cy="8" r="4.8" fill="#17181b" stroke="#fff9"/><circle cx="18" cy="8" r="4.8" fill="#f6f3ec" stroke="#0007"/>`,
+  6: `<rect x="1" y="1" width="14" height="14" rx="3" fill="#f6f3ec" stroke="#0007"/>
+      <path d="M4.6 4.6h0M11.4 4.6h0M8 8h0M4.6 11.4h0M11.4 11.4h0" stroke="#17181b" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="20.5" cy="8" r="5" fill="#17181b" stroke="#fff9"/><circle cx="20.5" cy="8" r="2.6" fill="none" stroke="#fff6"/>`,
 };
 
 let tabsEl = null;
